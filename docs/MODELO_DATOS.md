@@ -1,6 +1,8 @@
 # Modelo de datos inicial propuesto
 
-Este documento define el diseño inicial de SIGRED. La primera etapa implementada corresponde al inventario compartido, porque respaldos y monitoreo dependen de identificar correctamente unidades, ubicaciones y dispositivos. Las secciones de respaldos, monitoreo, auditoría e integraciones continúan como propuesta para las siguientes etapas.
+Este documento conserva el diseño inicial de SIGRED. El alcance actual de Santiago es el inventario compartido y el módulo de respaldos/configuraciones. Monitoreo e incidentes son una línea separada y no son tareas pendientes de Santiago; las secciones correspondientes se mantienen únicamente como referencia histórica de diseño y no deben ampliarse como parte de su entrega.
+
+La prioridad de implementación es exponer en React las funciones de inventario y respaldos que ya existen en los modelos, servicios y Django Admin, completando la API protegida donde sea necesario. La presencia de un modelo propuesto o administrable en Django Admin no significa que exista una pantalla React o un flujo operativo completo.
 
 ## Principios
 
@@ -17,6 +19,22 @@ Este documento define el diseño inicial de SIGRED. La primera etapa implementad
 
 Responsabilidad: Santiago y Kevin.
 
+### `SuperiorUnit`
+
+Catálogo editable de sedes o campus que sirven como unidad superior para
+facultades y oficinas. Ejemplos: “Ciudad Universitaria” (Tarapoto) y “Sede
+Moyobamba”.
+
+Campos principales:
+
+- `id`
+- `name`
+- `city`
+- `description`
+- `is_active`
+- `created_at`
+- `updated_at`
+
 ### `InstitutionalUnit`
 
 Representa facultades, OTI u otras unidades institucionales.
@@ -27,7 +45,9 @@ Campos principales:
 - `name`
 - `code`
 - `unit_type`: OTI, facultad, oficina, laboratorio, otro.
-- `parent`: relación opcional a otra unidad.
+- `superior_unit`: relación opcional a una sede/unidad superior del catálogo.
+- `parent`: relación heredada entre unidades, conservada para los datos
+  existentes; los formularios nuevos usan `superior_unit`.
 - `is_active`
 - `created_at`
 - `updated_at`
@@ -39,14 +59,16 @@ Restricciones sugeridas:
 
 ### `Location`
 
-Representa sedes, edificios, pisos, salas, racks u otros puntos físicos.
+Representa el lugar concreto donde se encuentra un dispositivo: edificios,
+pisos, salas, racks u otros espacios. Las sedes/campus se administran por
+separado en `SuperiorUnit`.
 
 Campos principales:
 
 - `id`
-- `unit`
+- `unit`: unidad institucional a la que pertenece la ubicación.
 - `name`
-- `location_type`: sede, edificio, piso, ambiente, rack, otro.
+- `location_type`: edificio, piso, ambiente, rack, otro.
 - `parent`: relación opcional a otra ubicación.
 - `description`
 - `is_active`
@@ -55,8 +77,15 @@ Campos principales:
 
 Relaciones:
 
-- Pertenece a `InstitutionalUnit`.
-- Puede tener jerarquía con `parent`.
+- Pertenece a una unidad institucional.
+- `parent` organiza ubicaciones físicas dentro de la misma unidad.
+
+Secuencia de alta: se crea primero “Ciudad Universitaria” en `SuperiorUnit`
+con ciudad “Tarapoto”; luego se crea FISI en `InstitutionalUnit` y se elige
+esa unidad superior; finalmente, se registra en `Location` el edificio o
+ambiente de FISI y se asigna allí el dispositivo. “Sede Moyobamba” se agrega
+como otra unidad superior. Fabricante y modelo se mantienen como catálogos
+independientes.
 
 ### `Vendor`
 
@@ -126,6 +155,7 @@ Notas:
 
 - `is_demo` permite diferenciar datos de desarrollo de inventario real.
 - `vendor` y `model` pueden quedar nulos inicialmente si el inventario todavía no está confirmado.
+- La unidad del dispositivo debe coincidir con la unidad de su ubicación.
 
 ### `DeviceCapability`
 
@@ -575,13 +605,13 @@ Campos principales:
 
 ## Orden de implementación sugerido
 
-1. Crear app de inventario compartido con unidades, ubicaciones, fabricantes, modelos, dispositivos, capacidades e identificadores externos.
-2. Registrar estos modelos en el admin de Django con filtros y búsquedas básicas.
-3. Definir grupos/permisos iniciales: administración, inventario, respaldos, monitoreo y consulta.
-4. Cargar datos de demostración marcados con `is_demo=True`.
-5. Añadir modelos de integración (`IntegrationEndpoint`, `ExternalIdentifier`) sin conectar todavía a servicios reales.
-6. Implementar el módulo de respaldos sobre el inventario: políticas, programación, ejecuciones, intentos y referencias a Oxidized.
-7. Implementar el módulo de monitoreo sobre el inventario: perfiles, vínculos Zabbix, eventos, incidentes y ventanas de mantenimiento.
-8. Construir vistas/API compartidas por dispositivo: inventario, último respaldo, estado de monitoreo e incidentes abiertos.
-9. Evaluar la integración real con Oxidized y Zabbix en entorno autorizado por la OTI.
-10. Incorporar reportes, indicadores, auditoría ampliada y frontend React/TypeScript.
+1. Conservar y administrar el inventario compartido existente con unidades, ubicaciones, fabricantes, modelos, dispositivos, capacidades e identificadores externos.
+2. Completar en React la gestión del inventario que actualmente se opera desde Django Admin, incluyendo las relaciones y validaciones existentes.
+3. Mantener grupos y permisos para administración, inventario, respaldos y consulta.
+4. Usar datos de demostración claramente marcados con `is_demo=True` mientras no haya un piloto autorizado.
+5. Completar en React la gestión de políticas, asignaciones y programaciones de respaldo existentes en el backend.
+6. Completar el ciclo SIGRED-Oxidized: solicitud, seguimiento del resultado, intentos, errores y consulta autorizada de versiones.
+7. Validar la integración con Oxidized primero en el entorno de pruebas y después con un equipo autorizado por la OTI.
+8. Documentar y probar el flujo de respaldos, sus permisos, fallos y recuperación supervisada.
+
+Los modelos y secciones de monitoreo/incidentes de este documento son referencias de un diseño anterior y no forman parte del trabajo de Santiago.

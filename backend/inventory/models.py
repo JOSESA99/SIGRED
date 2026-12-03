@@ -11,6 +11,21 @@ class TimeStampedModel(models.Model):
         abstract = True
 
 
+class SuperiorUnit(TimeStampedModel):
+    name = models.CharField(max_length=150)
+    city = models.CharField(max_length=100, blank=True)
+    description = models.TextField(blank=True)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["name"]
+        verbose_name = "unidad superior"
+        verbose_name_plural = "unidades superiores"
+
+    def __str__(self):
+        return self.name
+
+
 class InstitutionalUnit(TimeStampedModel):
     class UnitType(models.TextChoices):
         OTI = "oti", "OTI"
@@ -32,6 +47,13 @@ class InstitutionalUnit(TimeStampedModel):
         blank=True,
         null=True,
         related_name="children",
+    )
+    superior_unit = models.ForeignKey(
+        SuperiorUnit,
+        on_delete=models.PROTECT,
+        blank=True,
+        null=True,
+        related_name="institutional_units",
     )
     is_active = models.BooleanField(default=True)
 
@@ -103,12 +125,22 @@ class Location(TimeStampedModel):
     def clean(self):
         super().clean()
         errors = {}
-        if self.pk and self.parent_id == self.pk:
-            errors["parent"] = "Una ubicación no puede contenerse a sí misma."
-        elif self.parent_id and self.unit_id != self.parent.unit_id:
+        if self.parent_id and self.unit_id != self.parent.unit_id:
             errors["parent"] = (
                 "La ubicación superior debe pertenecer a la misma unidad institucional."
             )
+        parent = self.parent
+        visited_ids = set()
+        while parent:
+            if self.pk and parent.pk == self.pk:
+                raise ValidationError(
+                    {"parent": "Una ubicación no puede contenerse a sí misma."}
+                )
+            if parent.pk in visited_ids:
+                errors["parent"] = "La jerarquía de ubicaciones no puede tener ciclos."
+                break
+            visited_ids.add(parent.pk)
+            parent = parent.parent
         if errors:
             raise ValidationError(errors)
 
@@ -269,7 +301,7 @@ class Device(TimeStampedModel):
         super().clean()
         errors = {}
 
-        if self.location_id and self.unit_id != self.location.unit_id:
+        if self.location_id and self.location.unit_id != self.unit_id:
             errors["location"] = (
                 "La ubicación debe pertenecer a la misma unidad que el dispositivo."
             )

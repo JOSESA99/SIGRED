@@ -2,6 +2,7 @@ from django.core.exceptions import ValidationError
 from django.test import SimpleTestCase
 
 from .models import Device, DeviceModel, InstitutionalUnit, Location, Vendor
+from .serializers import LocationSerializer
 
 
 class InventoryConsistencyTests(SimpleTestCase):
@@ -33,6 +34,17 @@ class InventoryConsistencyTests(SimpleTestCase):
         with self.assertRaisesMessage(
             ValidationError,
             "La ubicación superior debe pertenecer a la misma unidad institucional.",
+        ):
+            location.clean()
+
+    def test_location_parent_hierarchy_cannot_contain_cycles(self):
+        parent = Location(id=3, name="Sede", unit=self.oti)
+        location = Location(id=4, name="Edificio", unit=self.oti, parent=parent)
+        parent.parent = location
+
+        with self.assertRaisesMessage(
+            ValidationError,
+            "Una ubicación no puede contenerse a sí misma.",
         ):
             location.clean()
 

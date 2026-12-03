@@ -20,6 +20,7 @@ from inventory.models import (
     DeviceModel,
     InstitutionalUnit,
     Location,
+    SuperiorUnit,
     Vendor,
 )
 from inventory.serializers import (
@@ -27,11 +28,17 @@ from inventory.serializers import (
     DeviceModelSerializer,
     InstitutionalUnitSerializer,
     LocationSerializer,
+    SuperiorUnitSerializer,
     VendorSerializer,
 )
 
 
 INVENTORY_CATALOGS = {
+    "superior_units": (
+        SuperiorUnit,
+        SuperiorUnitSerializer,
+        "superiorunit",
+    ),
     "units": (
         InstitutionalUnit,
         InstitutionalUnitSerializer,
@@ -51,6 +58,13 @@ def csrf(request):
 
 
 def _serialize_user(user):
+    catalog_permissions = {
+        catalog_type: {
+            "can_add": user.has_perm(f"inventory.add_{permission_suffix}"),
+            "can_change": user.has_perm(f"inventory.change_{permission_suffix}"),
+        }
+        for catalog_type, (_, _, permission_suffix) in INVENTORY_CATALOGS.items()
+    }
     return {
         "id": user.id,
         "username": user.username,
@@ -60,7 +74,8 @@ def _serialize_user(user):
         "is_staff": user.is_staff,
         "can_view_inventory": user.has_perm("inventory.view_device"),
         "can_add_devices": user.has_perm("inventory.add_device"),
-        "can_manage_catalogs": user.has_perm("inventory.add_institutionalunit"),
+        "can_change_devices": user.has_perm("inventory.change_device"),
+        "catalog_permissions": catalog_permissions,
         "can_view_backups": user.has_perm("backups.view_backuppolicy"),
         "can_view_runs": user.has_perm("backups.view_backuprun"),
         "can_execute_backups": user.has_perm("backups.execute_backuprun"),
@@ -116,6 +131,7 @@ def inventory_summary(request):
             "management_ip",
             "status",
             "criticality",
+            "description",
             "is_demo",
             "unit__name",
             "location__name",
@@ -141,6 +157,7 @@ def inventory_device_list_create(request):
                 "management_ip",
                 "serial_number",
                 "asset_code",
+                "device_type",
                 "status",
                 "criticality",
                 "is_demo",
@@ -152,6 +169,7 @@ def inventory_device_list_create(request):
                 "vendor__name",
                 "model_id",
                 "model__name",
+                "description",
             )
         )
         return Response({"devices": devices})
@@ -166,6 +184,28 @@ def inventory_device_list_create(request):
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     device = serializer.save()
     return Response({"id": device.pk}, status=status.HTTP_201_CREATED)
+
+
+@api_view(["PATCH"])
+@permission_classes([IsAuthenticated])
+def inventory_device_update(request, device_id):
+    if not request.user.has_perm("inventory.change_device"):
+        return Response(
+            {"detail": "No tienes permiso para modificar dispositivos."},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+    try:
+        device = Device.objects.get(pk=device_id)
+    except Device.DoesNotExist:
+        return Response(
+            {"detail": "Dispositivo no encontrado."},
+            status=status.HTTP_404_NOT_FOUND,
+        )
+    serializer = DeviceCreateSerializer(device, data=request.data, partial=True)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    serializer.save()
+    return Response({"id": device.pk})
 
 
 @api_view(["GET"])
@@ -187,6 +227,11 @@ def inventory_device_options(request):
         )
     return Response(
         {
+            "superior_units": list(
+                SuperiorUnit.objects.filter(is_active=True)
+                .order_by("name")
+                .values("id", "name", "city", "description")
+            ),
             "units": list(
                 InstitutionalUnit.objects.filter(is_active=True)
                 .order_by("name")
@@ -195,8 +240,8 @@ def inventory_device_options(request):
                     "name",
                     "code",
                     "unit_type",
-                    "parent_id",
-                    "parent__name",
+                    "superior_unit_id",
+                    "superior_unit__name",
                 )
             ),
             "locations": list(
@@ -254,7 +299,7 @@ def inventory_device_options(request):
     )
 
 
-@api_view(["POST", "PATCH"])
+@api_view(["GET", "POST", "PATCH"])
 @permission_classes([IsAuthenticated])
 def inventory_catalog_save(request, catalog_type, object_id=None):
     catalog = INVENTORY_CATALOGS.get(catalog_type)
@@ -264,10 +309,20 @@ def inventory_catalog_save(request, catalog_type, object_id=None):
             status=status.HTTP_404_NOT_FOUND,
         )
     model, serializer_class, permission_suffix = catalog
+    if request.method == "GET":
+        can_view = request.user.has_perm(
+            "inventory.view_device"
+        ) or request.user.has_perm(f"inventory.view_{permission_suffix}")
+        if not can_view:
+            return Response(
+                {"detail": "No tienes permiso para consultar este catálogo."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        records = model.objects.order_by("name")
+        return Response({"catalogs": serializer_class(records, many=True).data})
+
     action = "change" if request.method == "PATCH" else "add"
-    if not request.user.has_perm(
-        f"inventory.{action}_{permission_suffix}"
-    ):
+    if not request.user.has_perm(f"inventory.{action}_{permission_suffix}"):
         return Response(
             {"detail": "No tienes permiso para administrar este catálogo."},
             status=status.HTTP_403_FORBIDDEN,

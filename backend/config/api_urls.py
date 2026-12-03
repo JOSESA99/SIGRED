@@ -10,6 +10,7 @@ from .api_views import (
     logout_view,
     inventory_device_list_create,
     inventory_device_options,
+    inventory_device_update,
     policy_detail,
     policy_list,
     inventory_catalog_save,
@@ -22,6 +23,7 @@ urlpatterns = [
     path("auth/me/", current_user),
     path("inventory/summary/", inventory_summary),
     path("inventory/devices/", inventory_device_list_create),
+    path("inventory/devices/<int:device_id>/", inventory_device_update),
     path("inventory/options/", inventory_device_options),
     path("inventory/catalogs/<str:catalog_type>/", inventory_catalog_save),
     path(
