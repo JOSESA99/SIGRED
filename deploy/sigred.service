@@ -1,0 +1,16 @@
+[Unit]
+Description=SIGRED Django API
+After=network.target mssql-server.service
+
+[Service]
+Type=simple
+User=santiago
+WorkingDirectory=/home/santiago/sigred-app/backend
+EnvironmentFile=/home/santiago/sigred-app/backend/.env
+Environment=PATH=/home/santiago/sigred-app/backend/.venv/bin
+ExecStart=/home/santiago/sigred-app/backend/.venv/bin/gunicorn config.wsgi:application --bind 127.0.0.1:8000 --workers 2 --timeout 120
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
