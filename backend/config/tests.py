@@ -1,10 +1,11 @@
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, override_settings
 from rest_framework.test import APIRequestFactory
+from rest_framework.test import force_authenticate
 
-from .api_views import login_view
+from .api_views import create_policy_run, login_view
 
 
 class LoginViewTests(SimpleTestCase):
@@ -22,6 +23,7 @@ class LoginViewTests(SimpleTestCase):
             is_superuser=False,
             is_staff=False,
             is_active=True,
+            has_perm=lambda permission: True,
         )
         authenticate.return_value = user
         request = self.factory.post(
@@ -50,3 +52,35 @@ class LoginViewTests(SimpleTestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.data["detail"], "Credenciales invalidas.")
         login.assert_not_called()
+
+
+class BackupExecutionApiTests(SimpleTestCase):
+    def setUp(self):
+        self.factory = APIRequestFactory()
+
+    def test_execution_requires_explicit_permission(self):
+        user = SimpleNamespace(
+            is_authenticated=True,
+            has_perm=lambda permission: False,
+        )
+        request = self.factory.post("/api/backups/policies/1/runs/")
+        force_authenticate(request, user=user)
+
+        response = create_policy_run(request, policy_id=1)
+
+        self.assertEqual(response.status_code, 403)
+
+    @override_settings(OXIDIZED_ENABLED=False)
+    def test_execution_stays_disabled_by_default(self):
+        user = SimpleNamespace(
+            is_authenticated=True,
+            has_perm=lambda permission: permission == "backups.execute_backuprun",
+        )
+        request = self.factory.post("/api/backups/policies/1/runs/")
+        force_authenticate(request, user=user)
+
+        with patch("config.api_views.BackupPolicy.objects.get") as get_policy:
+            response = create_policy_run(request, policy_id=1)
+
+        self.assertEqual(response.status_code, 503)
+        get_policy.assert_not_called()

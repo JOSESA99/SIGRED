@@ -14,7 +14,11 @@ from .models import (
     ConfigVersion,
     RestorePlan,
 )
-from .services import calculate_run_status
+from .services import (
+    BackupWorkflowError,
+    _validate_device_for_oxidized,
+    calculate_run_status,
+)
 
 
 class BackupValidationTests(SimpleTestCase):
@@ -112,3 +116,14 @@ class BackupRunStatusTests(SimpleTestCase):
         )
 
         self.assertEqual(status, BackupRun.Status.FAILED)
+
+
+class OxidizedExecutionValidationTests(SimpleTestCase):
+    def test_demo_device_cannot_be_sent_to_oxidized(self):
+        device = Device(id=1, name="Demo switch", is_demo=True)
+
+        with self.assertRaisesMessage(
+            BackupWorkflowError,
+            "Un dispositivo de demostración no puede enviarse a Oxidized.",
+        ):
+            _validate_device_for_oxidized(device)

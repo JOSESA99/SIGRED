@@ -188,6 +188,11 @@ def simulate_backup_run(run):
 
 
 def _validate_device_for_oxidized(device):
+    if device.is_demo:
+        raise BackupWorkflowError(
+            "Un dispositivo de demostración no puede enviarse a Oxidized."
+        )
+
     supports_backup = DeviceCapability.objects.filter(
         device=device,
         capability=DeviceCapability.Capability.OXIDIZED_BACKUP,
