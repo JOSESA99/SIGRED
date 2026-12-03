@@ -22,7 +22,25 @@ from inventory.models import (
     Location,
     Vendor,
 )
-from inventory.serializers import DeviceCreateSerializer
+from inventory.serializers import (
+    DeviceCreateSerializer,
+    DeviceModelSerializer,
+    InstitutionalUnitSerializer,
+    LocationSerializer,
+    VendorSerializer,
+)
+
+
+INVENTORY_CATALOGS = {
+    "units": (
+        InstitutionalUnit,
+        InstitutionalUnitSerializer,
+        "institutionalunit",
+    ),
+    "locations": (Location, LocationSerializer, "location"),
+    "vendors": (Vendor, VendorSerializer, "vendor"),
+    "models": (DeviceModel, DeviceModelSerializer, "devicemodel"),
+}
 
 
 @api_view(["GET"])
@@ -42,6 +60,7 @@ def _serialize_user(user):
         "is_staff": user.is_staff,
         "can_view_inventory": user.has_perm("inventory.view_device"),
         "can_add_devices": user.has_perm("inventory.add_device"),
+        "can_manage_catalogs": user.has_perm("inventory.add_institutionalunit"),
         "can_view_backups": user.has_perm("backups.view_backuppolicy"),
         "can_view_runs": user.has_perm("backups.view_backuprun"),
         "can_execute_backups": user.has_perm("backups.execute_backuprun"),
@@ -191,7 +210,67 @@ def inventory_device_options(request):
                 {"value": value, "label": label}
                 for value, label in Device.Criticality.choices
             ],
+            "unit_types": [
+                {"value": value, "label": label}
+                for value, label in InstitutionalUnit.UnitType.choices
+            ],
+            "location_types": [
+                {"value": value, "label": label}
+                for value, label in Location.LocationType.choices
+            ],
         }
+    )
+
+
+@api_view(["POST", "PATCH"])
+@permission_classes([IsAuthenticated])
+def inventory_catalog_save(request, catalog_type, object_id=None):
+    catalog = INVENTORY_CATALOGS.get(catalog_type)
+    if catalog is None:
+        return Response(
+            {"detail": "Tipo de catálogo no reconocido."},
+            status=status.HTTP_404_NOT_FOUND,
+        )
+    model, serializer_class, permission_suffix = catalog
+    action = "change" if request.method == "PATCH" else "add"
+    if not request.user.has_perm(
+        f"inventory.{action}_{permission_suffix}"
+    ):
+        return Response(
+            {"detail": "No tienes permiso para administrar este catálogo."},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+
+    instance = None
+    if request.method == "PATCH":
+        if object_id is None:
+            return Response(
+                {"detail": "Falta el identificador del registro."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            instance = model.objects.get(pk=object_id)
+        except model.DoesNotExist:
+            return Response(
+                {"detail": "Registro de catálogo no encontrado."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+    serializer = serializer_class(
+        instance,
+        data=request.data,
+        partial=request.method == "PATCH",
+    )
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    serializer.save()
+    return Response(
+        serializer.data,
+        status=(
+            status.HTTP_201_CREATED
+            if request.method == "POST"
+            else status.HTTP_200_OK
+        ),
     )
 
 

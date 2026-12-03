@@ -12,6 +12,7 @@ from .api_views import (
     inventory_device_options,
     policy_detail,
     policy_list,
+    inventory_catalog_save,
 )
 
 urlpatterns = [
@@ -22,6 +23,11 @@ urlpatterns = [
     path("inventory/summary/", inventory_summary),
     path("inventory/devices/", inventory_device_list_create),
     path("inventory/options/", inventory_device_options),
+    path("inventory/catalogs/<str:catalog_type>/", inventory_catalog_save),
+    path(
+        "inventory/catalogs/<str:catalog_type>/<int:object_id>/",
+        inventory_catalog_save,
+    ),
     path("backups/policies/", policy_list),
     path("backups/policies/<int:policy_id>/", policy_detail),
     path("backups/policies/<int:policy_id>/runs/", create_policy_run),

@@ -1,5 +1,5 @@
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from django.test import SimpleTestCase, override_settings
 from rest_framework.test import APIRequestFactory
@@ -7,6 +7,7 @@ from rest_framework.test import force_authenticate
 
 from .api_views import (
     create_policy_run,
+    inventory_catalog_save,
     inventory_device_list_create,
     login_view,
 )
@@ -91,6 +92,33 @@ class BackupExecutionApiTests(SimpleTestCase):
 
 
 class InventoryWriteApiTests(SimpleTestCase):
+    def test_catalog_creation_saves_and_returns_created_record(self):
+        factory = APIRequestFactory()
+        user = SimpleNamespace(
+            is_authenticated=True,
+            has_perm=lambda permission: True,
+        )
+        request = factory.post(
+            "/api/inventory/catalogs/units/",
+            {"name": "Test unit"},
+            format="json",
+        )
+        force_authenticate(request, user=user)
+        serializer = Mock()
+        serializer.is_valid.return_value = True
+        serializer.data = {"id": 1, "name": "Test unit"}
+        serializer_class = Mock(return_value=serializer)
+
+        with patch.dict(
+            "config.api_views.INVENTORY_CATALOGS",
+            {"units": (None, serializer_class, "institutionalunit")},
+        ):
+            response = inventory_catalog_save(request, catalog_type="units")
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data, {"id": 1, "name": "Test unit"})
+        serializer.save.assert_called_once()
+
     def test_device_creation_requires_add_permission(self):
         factory = APIRequestFactory()
         user = SimpleNamespace(
@@ -101,5 +129,22 @@ class InventoryWriteApiTests(SimpleTestCase):
         force_authenticate(request, user=user)
 
         response = inventory_device_list_create(request)
+
+        self.assertEqual(response.status_code, 403)
+
+    def test_catalog_creation_requires_model_permission(self):
+        factory = APIRequestFactory()
+        user = SimpleNamespace(
+            is_authenticated=True,
+            has_perm=lambda permission: False,
+        )
+        request = factory.post(
+            "/api/inventory/catalogs/units/",
+            {"name": "Test unit"},
+            format="json",
+        )
+        force_authenticate(request, user=user)
+
+        response = inventory_catalog_save(request, catalog_type="units")
 
         self.assertEqual(response.status_code, 403)

@@ -24,6 +24,7 @@ type User = {
   is_staff: boolean
   can_view_inventory: boolean
   can_add_devices: boolean
+  can_manage_catalogs: boolean
   can_view_backups: boolean
   can_view_runs: boolean
   can_execute_backups: boolean
@@ -54,6 +55,8 @@ type DeviceOptions = {
   device_types: Choice[]
   statuses: Choice[]
   criticalities: Choice[]
+  unit_types: Choice[]
+  location_types: Choice[]
 }
 
 type DeviceFormValues = {
@@ -226,6 +229,7 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
   const [busyPolicy, setBusyPolicy] = useState<number | null>(null)
   const [deviceOptions, setDeviceOptions] = useState<DeviceOptions | null>(null)
   const [showDeviceForm, setShowDeviceForm] = useState(false)
+  const [catalogForm, setCatalogForm] = useState<CatalogKind | null>(null)
   const [savingDevice, setSavingDevice] = useState(false)
   const [error, setError] = useState('')
 
@@ -306,6 +310,35 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
     }
   }
 
+  async function openCatalogForm(kind: CatalogKind) {
+    setError('')
+    try {
+      const options = await api<DeviceOptions>('/api/inventory/options/')
+      setDeviceOptions(options)
+      setCatalogForm(kind)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudieron cargar los catálogos.')
+    }
+  }
+
+  async function saveCatalog(kind: CatalogKind, values: Record<string, string>) {
+    setSavingDevice(true)
+    setError('')
+    try {
+      await api(`/api/inventory/catalogs/${kind}/`, {
+        method: 'POST',
+        body: JSON.stringify(values),
+      })
+      const options = await api<DeviceOptions>('/api/inventory/options/')
+      setDeviceOptions(options)
+      setCatalogForm(null)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo guardar el catálogo.')
+    } finally {
+      setSavingDevice(false)
+    }
+  }
+
   async function createDevice(values: DeviceFormValues) {
     setSavingDevice(true)
     setError('')
@@ -377,7 +410,7 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
                   {user.can_view_inventory && <section className="panel"><div className="panel-heading"><div><p className="eyebrow">Inventario</p><h2>Dispositivos recientes</h2></div><button onClick={() => setSection('inventory')}>Ver todos <ChevronRight size={16} /></button></div><DeviceTable devices={visibleDevices.slice(0, 6)} /></section>}
                 </>
               )}
-              {section === 'inventory' && <section className="panel full-panel"><div className="panel-heading"><div><p className="eyebrow">Inventario compartido</p><h1>Dispositivos</h1><p className="section-description">Fuente común de equipos para los módulos de respaldos y monitoreo.</p></div>{user.can_add_devices && <button className="add-device-button" onClick={openDeviceForm}><Plus size={17} />Agregar dispositivo</button>}</div><DeviceTable devices={visibleDevices} /></section>}
+              {section === 'inventory' && <section className="panel full-panel"><div className="panel-heading"><div><p className="eyebrow">Inventario compartido</p><h1>Dispositivos</h1><p className="section-description">Fuente común de equipos para los módulos de respaldos y monitoreo.</p></div><div className="inventory-actions">{user.can_manage_catalogs && <div className="catalog-actions"><button onClick={() => openCatalogForm('units')}>+ Unidad</button><button onClick={() => openCatalogForm('locations')}>+ Ubicación</button><button onClick={() => openCatalogForm('vendors')}>+ Fabricante</button><button onClick={() => openCatalogForm('models')}>+ Modelo</button></div>}{user.can_add_devices && <button className="add-device-button" onClick={openDeviceForm}><Plus size={17} />Agregar dispositivo</button>}</div></div><DeviceTable devices={visibleDevices} /></section>}
               {section === 'backups' && <section className="panel full-panel">
                 <div className="panel-heading"><div><p className="eyebrow">Respaldos</p><h1>Políticas y ejecuciones</h1></div></div>
                 {!user.oxidized_enabled && <div className="info-banner">Integración con Oxidized desactivada. No se enviarán solicitudes hasta autorizar y habilitar la prueba.</div>}
@@ -390,6 +423,73 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
         </div>
       </main>
       {showDeviceForm && deviceOptions && <DeviceForm options={deviceOptions} saving={savingDevice} onCancel={() => setShowDeviceForm(false)} onSubmit={createDevice} />}
+      {catalogForm && deviceOptions && <CatalogForm kind={catalogForm} options={deviceOptions} saving={savingDevice} onCancel={() => setCatalogForm(null)} onSubmit={(values) => saveCatalog(catalogForm, values)} />}
+    </div>
+  )
+}
+
+type CatalogKind = 'units' | 'locations' | 'vendors' | 'models'
+
+function CatalogForm({ kind, options, saving, onCancel, onSubmit }: {
+  kind: CatalogKind
+  options: DeviceOptions
+  saving: boolean
+  onCancel: () => void
+  onSubmit: (values: Record<string, string>) => Promise<void>
+}) {
+  const [values, setValues] = useState<Record<string, string>>({})
+  const title: Record<CatalogKind, string> = {
+    units: 'unidad institucional',
+    locations: 'ubicación',
+    vendors: 'fabricante',
+    models: 'modelo',
+  }
+
+  function update(field: string, value: string) {
+    setValues((current) => ({ ...current, [field]: value }))
+  }
+
+  function submit(event: FormEvent) {
+    event.preventDefault()
+    void onSubmit({
+      ...values,
+      ...(values.unit ? { unit: String(Number(values.unit)) } : {}),
+      ...(values.vendor ? { vendor: String(Number(values.vendor)) } : {}),
+    })
+  }
+
+  return (
+    <div className="modal-backdrop" role="presentation">
+      <section className="device-modal catalog-modal" role="dialog" aria-modal="true" aria-labelledby="catalog-form-title">
+        <div className="modal-heading"><div><p className="eyebrow">Administrar inventario</p><h2 id="catalog-form-title">Registrar {title[kind]}</h2></div><button className="icon-button" onClick={onCancel} aria-label="Cerrar formulario">×</button></div>
+        <form className="device-form" onSubmit={submit}>
+          {kind === 'units' && <>
+            <label>Nombre *<input required maxLength={150} value={values.name || ''} onChange={(event) => update('name', event.target.value)} /></label>
+            <label>Código institucional<input maxLength={50} value={values.code || ''} onChange={(event) => update('code', event.target.value)} /></label>
+            <label>Tipo de unidad<select value={values.unit_type || 'other'} onChange={(event) => update('unit_type', event.target.value)}>{options.unit_types.map((choice) => <option value={choice.value} key={choice.value}>{choice.label}</option>)}</select></label>
+          </>}
+          {kind === 'locations' && <>
+            <label>Unidad institucional *<select required value={values.unit || ''} onChange={(event) => update('unit', event.target.value)}><option value="">Selecciona una unidad</option>{options.units.map((unit) => <option value={unit.id} key={unit.id}>{unit.name}</option>)}</select></label>
+            <label>Nombre *<input required maxLength={150} value={values.name || ''} onChange={(event) => update('name', event.target.value)} /></label>
+            <label>Tipo de ubicación<select value={values.location_type || 'other'} onChange={(event) => update('location_type', event.target.value)}>{options.location_types.map((choice) => <option value={choice.value} key={choice.value}>{choice.label}</option>)}</select></label>
+            <label className="wide-field">Descripción<textarea rows={3} value={values.description || ''} onChange={(event) => update('description', event.target.value)} /></label>
+          </>}
+          {kind === 'vendors' && <>
+            <label>Nombre *<input required maxLength={100} value={values.name || ''} onChange={(event) => update('name', event.target.value)} /></label>
+            <label>Sitio web<input type="url" value={values.website || ''} onChange={(event) => update('website', event.target.value)} /></label>
+          </>}
+          {kind === 'models' && <>
+            <label>Fabricante *<select required value={values.vendor || ''} onChange={(event) => update('vendor', event.target.value)}><option value="">Selecciona un fabricante</option>{options.vendors.map((vendor) => <option value={vendor.id} key={vendor.id}>{vendor.name}</option>)}</select></label>
+            <label>Nombre del modelo *<input required maxLength={120} value={values.name || ''} onChange={(event) => update('name', event.target.value)} /></label>
+            <label>Familia<input maxLength={120} value={values.device_family || ''} onChange={(event) => update('device_family', event.target.value)} /></label>
+            <label>Tipo de dispositivo<select value={values.device_type || 'other'} onChange={(event) => update('device_type', event.target.value)}>{options.device_types.map((choice) => <option value={choice.value} key={choice.value}>{choice.label}</option>)}</select></label>
+            <label className="wide-field">Notas<textarea rows={3} value={values.notes || ''} onChange={(event) => update('notes', event.target.value)} /></label>
+          </>}
+          {kind === 'locations' && !options.units.length && <p className="form-notice wide-field">Registra primero una unidad institucional.</p>}
+          {kind === 'models' && !options.vendors.length && <p className="form-notice wide-field">Registra primero un fabricante.</p>}
+          <div className="form-actions"><button type="button" className="secondary-button" onClick={onCancel}>Cancelar</button><button type="submit" className="primary-button" disabled={saving || (kind === 'locations' && !options.units.length) || (kind === 'models' && !options.vendors.length)}>{saving ? 'Guardando...' : 'Guardar'}</button></div>
+        </form>
+      </section>
     </div>
   )
 }
