@@ -8,6 +8,8 @@ from .api_views import (
     inventory_summary,
     login_view,
     logout_view,
+    inventory_device_list_create,
+    inventory_device_options,
     policy_detail,
     policy_list,
 )
@@ -18,6 +20,8 @@ urlpatterns = [
     path("auth/logout/", logout_view),
     path("auth/me/", current_user),
     path("inventory/summary/", inventory_summary),
+    path("inventory/devices/", inventory_device_list_create),
+    path("inventory/options/", inventory_device_options),
     path("backups/policies/", policy_list),
     path("backups/policies/<int:policy_id>/", policy_detail),
     path("backups/policies/<int:policy_id>/runs/", create_policy_run),

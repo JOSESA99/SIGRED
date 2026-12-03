@@ -15,7 +15,14 @@ from backups.services import (
     queue_backup_run,
 )
 from backups.integrations import OxidizedClient
-from inventory.models import Device
+from inventory.models import (
+    Device,
+    DeviceModel,
+    InstitutionalUnit,
+    Location,
+    Vendor,
+)
+from inventory.serializers import DeviceCreateSerializer
 
 
 @api_view(["GET"])
@@ -34,6 +41,7 @@ def _serialize_user(user):
         "is_superuser": user.is_superuser,
         "is_staff": user.is_staff,
         "can_view_inventory": user.has_perm("inventory.view_device"),
+        "can_add_devices": user.has_perm("inventory.add_device"),
         "can_view_backups": user.has_perm("backups.view_backuppolicy"),
         "can_view_runs": user.has_perm("backups.view_backuprun"),
         "can_execute_backups": user.has_perm("backups.execute_backuprun"),
@@ -95,6 +103,96 @@ def inventory_summary(request):
         )
     )
     return Response({"totals": devices, "devices": recent})
+
+
+@api_view(["GET", "POST"])
+@permission_classes([IsAuthenticated])
+def inventory_device_list_create(request):
+    if request.method == "GET":
+        if not request.user.has_perm("inventory.view_device"):
+            return Response(
+                {"detail": "No tienes permiso para consultar el inventario."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        devices = list(
+            Device.objects.order_by("name").values(
+                "id",
+                "name",
+                "hostname",
+                "management_ip",
+                "serial_number",
+                "asset_code",
+                "status",
+                "criticality",
+                "is_demo",
+                "unit_id",
+                "unit__name",
+                "location_id",
+                "location__name",
+                "vendor_id",
+                "vendor__name",
+                "model_id",
+                "model__name",
+            )
+        )
+        return Response({"devices": devices})
+
+    if not request.user.has_perm("inventory.add_device"):
+        return Response(
+            {"detail": "No tienes permiso para registrar dispositivos."},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+    serializer = DeviceCreateSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    device = serializer.save()
+    return Response({"id": device.pk}, status=status.HTTP_201_CREATED)
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def inventory_device_options(request):
+    if not request.user.has_perm("inventory.add_device"):
+        return Response(
+            {"detail": "No tienes permiso para registrar dispositivos."},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+    return Response(
+        {
+            "units": list(
+                InstitutionalUnit.objects.filter(is_active=True)
+                .order_by("name")
+                .values("id", "name")
+            ),
+            "locations": list(
+                Location.objects.filter(is_active=True)
+                .order_by("name")
+                .values("id", "name", "unit_id")
+            ),
+            "vendors": list(
+                Vendor.objects.filter(is_active=True)
+                .order_by("name")
+                .values("id", "name")
+            ),
+            "models": list(
+                DeviceModel.objects.filter(is_active=True)
+                .order_by("name")
+                .values("id", "name", "vendor_id", "device_type")
+            ),
+            "device_types": [
+                {"value": value, "label": label}
+                for value, label in DeviceModel.DeviceType.choices
+            ],
+            "statuses": [
+                {"value": value, "label": label}
+                for value, label in Device.Status.choices
+            ],
+            "criticalities": [
+                {"value": value, "label": label}
+                for value, label in Device.Criticality.choices
+            ],
+        }
+    )
 
 
 @api_view(["GET"])

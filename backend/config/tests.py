@@ -5,7 +5,11 @@ from django.test import SimpleTestCase, override_settings
 from rest_framework.test import APIRequestFactory
 from rest_framework.test import force_authenticate
 
-from .api_views import create_policy_run, login_view
+from .api_views import (
+    create_policy_run,
+    inventory_device_list_create,
+    login_view,
+)
 
 
 class LoginViewTests(SimpleTestCase):
@@ -84,3 +88,18 @@ class BackupExecutionApiTests(SimpleTestCase):
 
         self.assertEqual(response.status_code, 503)
         get_policy.assert_not_called()
+
+
+class InventoryWriteApiTests(SimpleTestCase):
+    def test_device_creation_requires_add_permission(self):
+        factory = APIRequestFactory()
+        user = SimpleNamespace(
+            is_authenticated=True,
+            has_perm=lambda permission: False,
+        )
+        request = factory.post("/api/inventory/devices/", {}, format="json")
+        force_authenticate(request, user=user)
+
+        response = inventory_device_list_create(request)
+
+        self.assertEqual(response.status_code, 403)

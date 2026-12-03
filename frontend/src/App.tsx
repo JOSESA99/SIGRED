@@ -8,6 +8,7 @@ import {
   LayoutDashboard,
   LogOut,
   Network,
+  Plus,
   Search,
   Settings,
   ShieldCheck,
@@ -22,6 +23,7 @@ type User = {
   is_superuser: boolean
   is_staff: boolean
   can_view_inventory: boolean
+  can_add_devices: boolean
   can_view_backups: boolean
   can_view_runs: boolean
   can_execute_backups: boolean
@@ -38,6 +40,37 @@ type InventoryDevice = {
   is_demo: boolean
   unit__name: string
   location__name: string | null
+  vendor__name: string | null
+  model__name: string | null
+}
+
+type Choice = { value: string; label: string }
+type NamedOption = { id: number; name: string }
+type DeviceOptions = {
+  units: NamedOption[]
+  locations: (NamedOption & { unit_id: number })[]
+  vendors: NamedOption[]
+  models: (NamedOption & { vendor_id: number; device_type: string })[]
+  device_types: Choice[]
+  statuses: Choice[]
+  criticalities: Choice[]
+}
+
+type DeviceFormValues = {
+  name: string
+  hostname: string
+  management_ip: string
+  serial_number: string
+  asset_code: string
+  unit: string
+  location: string
+  vendor: string
+  model: string
+  device_type: string
+  status: string
+  criticality: string
+  description: string
+  is_demo: boolean
 }
 
 type Policy = {
@@ -113,7 +146,13 @@ async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
   })
   const data = await response.json().catch(() => ({}))
   if (!response.ok) {
-    throw new ApiError(data.detail || 'No se pudo completar la operación.', response.status)
+    const fieldErrors = Object.entries(data)
+      .filter(([key]) => key !== 'detail')
+      .flatMap(([field, messages]) =>
+        (Array.isArray(messages) ? messages : [messages]).map((message) => `${field}: ${message}`),
+      )
+      .join(' ')
+    throw new ApiError(data.detail || fieldErrors || 'No se pudo completar la operación.', response.status)
   }
   return data as T
 }
@@ -185,6 +224,9 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
   const [totals, setTotals] = useState({ total: 0, active: 0, demo: 0 })
   const [loading, setLoading] = useState(true)
   const [busyPolicy, setBusyPolicy] = useState<number | null>(null)
+  const [deviceOptions, setDeviceOptions] = useState<DeviceOptions | null>(null)
+  const [showDeviceForm, setShowDeviceForm] = useState(false)
+  const [savingDevice, setSavingDevice] = useState(false)
   const [error, setError] = useState('')
 
   useEffect(() => {
@@ -193,10 +235,13 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
       setLoading(true)
       setError('')
       try {
-        const [inventory, policyData, runData] = await Promise.all([
+        const [inventory, deviceData, policyData, runData] = await Promise.all([
           user.can_view_inventory
-            ? api<{ totals: typeof totals; devices: InventoryDevice[] }>('/api/inventory/summary/')
-            : Promise.resolve({ totals: { total: 0, active: 0, demo: 0 }, devices: [] }),
+            ? api<{ totals: typeof totals }>('/api/inventory/summary/')
+            : Promise.resolve({ totals: { total: 0, active: 0, demo: 0 } }),
+          user.can_view_inventory
+            ? api<{ devices: InventoryDevice[] }>('/api/inventory/devices/')
+            : Promise.resolve({ devices: [] }),
           user.can_view_backups
             ? api<{ policies: Policy[] }>('/api/backups/policies/')
             : Promise.resolve({ policies: [] }),
@@ -206,7 +251,7 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
         ])
         if (!cancelled) {
           setTotals(inventory.totals)
-          setDevices(inventory.devices)
+          setDevices(deviceData.devices)
           setPolicies(policyData.policies)
           setRuns(runData.runs)
         }
@@ -250,6 +295,49 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
     }
   }
 
+  async function openDeviceForm() {
+    setError('')
+    try {
+      const options = await api<DeviceOptions>('/api/inventory/options/')
+      setDeviceOptions(options)
+      setShowDeviceForm(true)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudieron cargar las opciones del inventario.')
+    }
+  }
+
+  async function createDevice(values: DeviceFormValues) {
+    setSavingDevice(true)
+    setError('')
+    try {
+      await api('/api/inventory/devices/', {
+        method: 'POST',
+        body: JSON.stringify({
+          ...values,
+          unit: Number(values.unit),
+          location: values.location ? Number(values.location) : null,
+          vendor: values.vendor ? Number(values.vendor) : null,
+          model: values.model ? Number(values.model) : null,
+          management_ip: values.management_ip || null,
+          serial_number: values.serial_number || null,
+          asset_code: values.asset_code || null,
+        }),
+      })
+      const [inventory, deviceData] = await Promise.all([
+        api<{ totals: typeof totals }>('/api/inventory/summary/'),
+        api<{ devices: InventoryDevice[] }>('/api/inventory/devices/'),
+      ])
+      setTotals(inventory.totals)
+      setDevices(deviceData.devices)
+      setShowDeviceForm(false)
+      setSection('inventory')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo registrar el dispositivo.')
+    } finally {
+      setSavingDevice(false)
+    }
+  }
+
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -289,7 +377,7 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
                   {user.can_view_inventory && <section className="panel"><div className="panel-heading"><div><p className="eyebrow">Inventario</p><h2>Dispositivos recientes</h2></div><button onClick={() => setSection('inventory')}>Ver todos <ChevronRight size={16} /></button></div><DeviceTable devices={visibleDevices.slice(0, 6)} /></section>}
                 </>
               )}
-              {section === 'inventory' && <section className="panel full-panel"><div className="panel-heading"><div><p className="eyebrow">Inventario compartido</p><h1>Dispositivos</h1></div></div><DeviceTable devices={visibleDevices} /></section>}
+              {section === 'inventory' && <section className="panel full-panel"><div className="panel-heading"><div><p className="eyebrow">Inventario compartido</p><h1>Dispositivos</h1><p className="section-description">Fuente común de equipos para los módulos de respaldos y monitoreo.</p></div>{user.can_add_devices && <button className="add-device-button" onClick={openDeviceForm}><Plus size={17} />Agregar dispositivo</button>}</div><DeviceTable devices={visibleDevices} /></section>}
               {section === 'backups' && <section className="panel full-panel">
                 <div className="panel-heading"><div><p className="eyebrow">Respaldos</p><h1>Políticas y ejecuciones</h1></div></div>
                 {!user.oxidized_enabled && <div className="info-banner">Integración con Oxidized desactivada. No se enviarán solicitudes hasta autorizar y habilitar la prueba.</div>}
@@ -301,6 +389,68 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
           )}
         </div>
       </main>
+      {showDeviceForm && deviceOptions && <DeviceForm options={deviceOptions} saving={savingDevice} onCancel={() => setShowDeviceForm(false)} onSubmit={createDevice} />}
+    </div>
+  )
+}
+
+function DeviceForm({ options, saving, onCancel, onSubmit }: {
+  options: DeviceOptions
+  saving: boolean
+  onCancel: () => void
+  onSubmit: (values: DeviceFormValues) => Promise<void>
+}) {
+  const [values, setValues] = useState<DeviceFormValues>({
+    name: '',
+    hostname: '',
+    management_ip: '',
+    serial_number: '',
+    asset_code: '',
+    unit: '',
+    location: '',
+    vendor: '',
+    model: '',
+    device_type: 'other',
+    status: 'unknown',
+    criticality: 'medium',
+    description: '',
+    is_demo: false,
+  })
+  const availableLocations = options.locations.filter((location) => !values.unit || location.unit_id === Number(values.unit))
+  const availableModels = options.models.filter((model) => !values.vendor || model.vendor_id === Number(values.vendor))
+
+  function update<K extends keyof DeviceFormValues>(key: K, value: DeviceFormValues[K]) {
+    setValues((current) => ({ ...current, [key]: value }))
+  }
+
+  function submit(event: FormEvent) {
+    event.preventDefault()
+    void onSubmit(values)
+  }
+
+  return (
+    <div className="modal-backdrop" role="presentation">
+      <section className="device-modal" role="dialog" aria-modal="true" aria-labelledby="device-form-title">
+        <div className="modal-heading"><div><p className="eyebrow">Inventario</p><h2 id="device-form-title">Agregar dispositivo</h2></div><button className="icon-button" onClick={onCancel} aria-label="Cerrar formulario">×</button></div>
+        {!options.units.length && <div className="form-notice">No hay unidades activas. Crea una unidad primero desde el administrador de Django.</div>}
+        <form className="device-form" onSubmit={submit}>
+          <label>Nombre *<input required maxLength={150} value={values.name} onChange={(event) => update('name', event.target.value)} /></label>
+          <label>Hostname<input maxLength={150} value={values.hostname} onChange={(event) => update('hostname', event.target.value)} /></label>
+          <label>IP de administración<input type="text" value={values.management_ip} onChange={(event) => update('management_ip', event.target.value)} placeholder="IPv4 o IPv6" /></label>
+          <label>Unidad institucional *<select required value={values.unit} onChange={(event) => setValues((current) => ({ ...current, unit: event.target.value, location: '' }))}><option value="">Selecciona una unidad</option>{options.units.map((unit) => <option value={unit.id} key={unit.id}>{unit.name}</option>)}</select></label>
+          <label>Ubicación<select value={values.location} onChange={(event) => update('location', event.target.value)}><option value="">Sin ubicación</option>{availableLocations.map((location) => <option value={location.id} key={location.id}>{location.name}</option>)}</select></label>
+          <label>Fabricante<select value={values.vendor} onChange={(event) => setValues((current) => ({ ...current, vendor: event.target.value, model: '' }))}><option value="">Sin fabricante</option>{options.vendors.map((vendor) => <option value={vendor.id} key={vendor.id}>{vendor.name}</option>)}</select></label>
+          <label>Modelo<select value={values.model} onChange={(event) => { const model = options.models.find((item) => item.id === Number(event.target.value)); setValues((current) => ({ ...current, model: event.target.value, ...(model ? { device_type: model.device_type } : {}) })) }}><option value="">Sin modelo</option>{availableModels.map((model) => <option value={model.id} key={model.id}>{model.name}</option>)}</select></label>
+          <label>Tipo<select value={values.device_type} onChange={(event) => update('device_type', event.target.value)}>{options.device_types.map((choice) => <option value={choice.value} key={choice.value}>{choice.label}</option>)}</select></label>
+          <label>Estado<select value={values.status} onChange={(event) => update('status', event.target.value)}>{options.statuses.map((choice) => <option value={choice.value} key={choice.value}>{choice.label}</option>)}</select></label>
+          <label>Criticidad<select value={values.criticality} onChange={(event) => update('criticality', event.target.value)}>{options.criticalities.map((choice) => <option value={choice.value} key={choice.value}>{choice.label}</option>)}</select></label>
+          <label>Número de serie<input maxLength={120} value={values.serial_number} onChange={(event) => update('serial_number', event.target.value)} /></label>
+          <label>Código patrimonial<input maxLength={80} value={values.asset_code} onChange={(event) => update('asset_code', event.target.value)} /></label>
+          <label className="wide-field">Descripción<textarea rows={3} value={values.description} onChange={(event) => update('description', event.target.value)} /></label>
+          <label className="demo-check"><input type="checkbox" checked={values.is_demo} onChange={(event) => update('is_demo', event.target.checked)} />Registro de demostración</label>
+          <div className="form-actions"><button type="button" className="secondary-button" onClick={onCancel}>Cancelar</button><button type="submit" className="primary-button" disabled={saving || !options.units.length}>{saving ? 'Guardando...' : 'Guardar dispositivo'}</button></div>
+        </form>
+      </section>
     </div>
   )
 }
@@ -308,7 +458,7 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
 function DeviceTable({ devices }: { devices: InventoryDevice[] }) {
   if (!devices.length) return <div className="empty-state"><Boxes size={30} /><h3>No se encontraron dispositivos</h3><p>Verifica el inventario o cambia el término de búsqueda.</p></div>
   return (
-    <div className="table-wrap"><table><thead><tr><th>Dispositivo</th><th>Ubicación</th><th>Dirección</th><th>Estado</th><th>Tipo</th></tr></thead><tbody>{devices.map((device) => <tr key={device.id}><td><div className="device-name"><div className="device-icon"><Network size={17} /></div><div><strong>{device.name}</strong><span>{device.hostname || 'Sin hostname'}</span></div></div></td><td>{device.location__name || device.unit__name}</td><td><code>{device.management_ip || 'Sin asignar'}</code></td><td><span className={`status ${device.status === 'active' ? 'success' : ''}`}>{statusLabels[device.status] || device.status}</span></td><td>{device.is_demo ? 'Demostración' : 'Inventariado'}</td></tr>)}</tbody></table></div>
+    <div className="table-wrap"><table><thead><tr><th>Dispositivo</th><th>Ubicación</th><th>Fabricante / modelo</th><th>Dirección</th><th>Estado</th><th>Tipo</th></tr></thead><tbody>{devices.map((device) => <tr key={device.id}><td><div className="device-name"><div className="device-icon"><Network size={17} /></div><div><strong>{device.name}</strong><span>{device.hostname || 'Sin hostname'}</span></div></div></td><td>{device.location__name || device.unit__name}</td><td><div className="table-entity"><strong>{device.vendor__name || 'Sin fabricante'}</strong><span>{device.model__name || 'Sin modelo'}</span></div></td><td><code>{device.management_ip || 'Sin asignar'}</code></td><td><span className={`status ${device.status === 'active' ? 'success' : ''}`}>{statusLabels[device.status] || device.status}</span></td><td>{device.is_demo ? 'Demostración' : 'Inventariado'}</td></tr>)}</tbody></table></div>
   )
 }
 
