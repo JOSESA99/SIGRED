@@ -171,9 +171,18 @@ def inventory_device_list_create(request):
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def inventory_device_options(request):
-    if not request.user.has_perm("inventory.add_device"):
+    catalog_permissions = (
+        f"inventory.{action}_{permission_suffix}"
+        for action in ("view", "add", "change")
+        for _, _, permission_suffix in INVENTORY_CATALOGS.values()
+    )
+    if not (
+        request.user.has_perm("inventory.view_device")
+        or request.user.has_perm("inventory.add_device")
+        or any(request.user.has_perm(permission) for permission in catalog_permissions)
+    ):
         return Response(
-            {"detail": "No tienes permiso para registrar dispositivos."},
+            {"detail": "No tienes permiso para consultar el inventario."},
             status=status.HTTP_403_FORBIDDEN,
         )
     return Response(
@@ -181,22 +190,45 @@ def inventory_device_options(request):
             "units": list(
                 InstitutionalUnit.objects.filter(is_active=True)
                 .order_by("name")
-                .values("id", "name")
+                .values(
+                    "id",
+                    "name",
+                    "code",
+                    "unit_type",
+                    "parent_id",
+                    "parent__name",
+                )
             ),
             "locations": list(
                 Location.objects.filter(is_active=True)
                 .order_by("name")
-                .values("id", "name", "unit_id")
+                .values(
+                    "id",
+                    "name",
+                    "unit_id",
+                    "unit__name",
+                    "location_type",
+                    "parent_id",
+                    "parent__name",
+                    "description",
+                )
             ),
             "vendors": list(
                 Vendor.objects.filter(is_active=True)
                 .order_by("name")
-                .values("id", "name")
+                .values("id", "name", "website")
             ),
             "models": list(
                 DeviceModel.objects.filter(is_active=True)
                 .order_by("name")
-                .values("id", "name", "vendor_id", "device_type")
+                .values(
+                    "id",
+                    "name",
+                    "vendor_id",
+                    "vendor__name",
+                    "device_family",
+                    "device_type",
+                )
             ),
             "device_types": [
                 {"value": value, "label": label}

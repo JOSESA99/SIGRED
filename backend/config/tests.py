@@ -1,3 +1,4 @@
+from contextlib import ExitStack
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -9,6 +10,7 @@ from .api_views import (
     create_policy_run,
     inventory_catalog_save,
     inventory_device_list_create,
+    inventory_device_options,
     login_view,
 )
 
@@ -92,6 +94,33 @@ class BackupExecutionApiTests(SimpleTestCase):
 
 
 class InventoryWriteApiTests(SimpleTestCase):
+    def test_inventory_view_permission_can_load_catalog_options(self):
+        factory = APIRequestFactory()
+        user = SimpleNamespace(
+            is_authenticated=True,
+            has_perm=lambda permission: permission == "inventory.view_device",
+        )
+        request = factory.get("/api/inventory/options/")
+        force_authenticate(request, user=user)
+        models = (
+            "InstitutionalUnit",
+            "Location",
+            "Vendor",
+            "DeviceModel",
+        )
+
+        with ExitStack() as stack:
+            for model in models:
+                manager = stack.enter_context(
+                    patch(f"config.api_views.{model}.objects.filter")
+                )
+                manager.return_value.order_by.return_value.values.return_value = []
+            response = inventory_device_options(request)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["units"], [])
+        self.assertEqual(response.data["locations"], [])
+
     def test_catalog_creation_saves_and_returns_created_record(self):
         factory = APIRequestFactory()
         user = SimpleNamespace(

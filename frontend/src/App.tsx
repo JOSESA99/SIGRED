@@ -47,16 +47,53 @@ type InventoryDevice = {
 
 type Choice = { value: string; label: string }
 type NamedOption = { id: number; name: string }
+type CatalogKind = 'units' | 'locations' | 'vendors' | 'models'
+type InventoryView = 'devices' | CatalogKind
+type UnitOption = NamedOption & {
+  code: string | null
+  unit_type: string
+  parent_id: number | null
+  parent__name: string | null
+}
+type LocationOption = NamedOption & {
+  unit_id: number
+  unit__name: string
+  location_type: string
+  parent_id: number | null
+  parent__name: string | null
+  description: string
+}
+type VendorOption = NamedOption & { website: string }
+type ModelOption = NamedOption & {
+  vendor_id: number
+  vendor__name: string
+  device_family: string
+  device_type: string
+}
 type DeviceOptions = {
-  units: NamedOption[]
-  locations: (NamedOption & { unit_id: number })[]
-  vendors: NamedOption[]
-  models: (NamedOption & { vendor_id: number; device_type: string })[]
+  units: UnitOption[]
+  locations: LocationOption[]
+  vendors: VendorOption[]
+  models: ModelOption[]
   device_types: Choice[]
   statuses: Choice[]
   criticalities: Choice[]
   unit_types: Choice[]
   location_types: Choice[]
+}
+
+const inventoryViews: { id: InventoryView; label: string; description: string }[] = [
+  { id: 'devices', label: 'Dispositivos', description: 'Equipos registrados para respaldos y monitoreo.' },
+  { id: 'units', label: 'Unidades institucionales', description: 'Facultades, oficinas y otras unidades de la universidad.' },
+  { id: 'locations', label: 'Ubicaciones', description: 'Sedes, edificios, ambientes y racks asociados a una unidad.' },
+  { id: 'vendors', label: 'Fabricantes', description: 'Fabricantes disponibles para los modelos de dispositivos.' },
+  { id: 'models', label: 'Modelos', description: 'Modelos y tipos de equipos registrados por fabricante.' },
+]
+const catalogAddLabels: Record<CatalogKind, string> = {
+  units: 'unidad',
+  locations: 'ubicación',
+  vendors: 'fabricante',
+  models: 'modelo',
 }
 
 type DeviceFormValues = {
@@ -220,6 +257,7 @@ function Login({ onLogin, initialError }: { onLogin: (user: User) => void; initi
 
 function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
   const [section, setSection] = useState<'overview' | 'inventory' | 'backups'>('overview')
+  const [inventoryView, setInventoryView] = useState<InventoryView>('devices')
   const [search, setSearch] = useState('')
   const [devices, setDevices] = useState<InventoryDevice[]>([])
   const [policies, setPolicies] = useState<Policy[]>([])
@@ -268,6 +306,19 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
     load()
     return () => { cancelled = true }
   }, [user.can_view_inventory, user.can_view_backups, user.can_view_runs])
+
+  useEffect(() => {
+    if (section !== 'inventory' || !user.can_view_inventory) return
+    let cancelled = false
+    api<DeviceOptions>('/api/inventory/options/')
+      .then((options) => {
+        if (!cancelled) setDeviceOptions(options)
+      })
+      .catch((err) => {
+        if (!cancelled) setError(err instanceof Error ? err.message : 'No se pudieron cargar los catálogos.')
+      })
+    return () => { cancelled = true }
+  }, [section, user.can_view_inventory])
 
   const visibleDevices = devices.filter((device) =>
     `${device.name} ${device.hostname} ${device.management_ip ?? ''}`
@@ -371,6 +422,8 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
     }
   }
 
+  const currentInventoryView = inventoryViews.find((view) => view.id === inventoryView) ?? inventoryViews[0]
+
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -390,7 +443,7 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
 
       <main className="main-area">
         <header className="topbar">
-          <div className="search-box"><Search size={18} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar dispositivo..." /></div>
+          <div className="search-box"><Search size={18} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder={section === 'inventory' ? `Buscar ${currentInventoryView.label.toLowerCase()}...` : 'Buscar dispositivo...'} /></div>
           <div className="user-chip"><div className="avatar">{(user.first_name || user.username).charAt(0).toUpperCase()}</div><div><strong>{user.first_name || user.username}</strong><span>{user.is_superuser ? 'Administrador' : 'Usuario'}</span></div></div>
         </header>
 
@@ -410,7 +463,32 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
                   {user.can_view_inventory && <section className="panel"><div className="panel-heading"><div><p className="eyebrow">Inventario</p><h2>Dispositivos recientes</h2></div><button onClick={() => setSection('inventory')}>Ver todos <ChevronRight size={16} /></button></div><DeviceTable devices={visibleDevices.slice(0, 6)} /></section>}
                 </>
               )}
-              {section === 'inventory' && <section className="panel full-panel"><div className="panel-heading"><div><p className="eyebrow">Inventario compartido</p><h1>Dispositivos</h1><p className="section-description">Fuente común de equipos para los módulos de respaldos y monitoreo.</p></div><div className="inventory-actions">{user.can_manage_catalogs && <div className="catalog-actions"><button onClick={() => openCatalogForm('units')}>+ Unidad</button><button onClick={() => openCatalogForm('locations')}>+ Ubicación</button><button onClick={() => openCatalogForm('vendors')}>+ Fabricante</button><button onClick={() => openCatalogForm('models')}>+ Modelo</button></div>}{user.can_add_devices && <button className="add-device-button" onClick={openDeviceForm}><Plus size={17} />Agregar dispositivo</button>}</div></div><DeviceTable devices={visibleDevices} /></section>}
+              {section === 'inventory' && <section className="panel full-panel inventory-panel">
+                <nav className="inventory-tabs" aria-label="Submódulos del inventario">
+                  {inventoryViews.map((view) => <button
+                    key={view.id}
+                    type="button"
+                    aria-current={inventoryView === view.id ? 'page' : undefined}
+                    className={inventoryView === view.id ? 'active' : ''}
+                    onClick={() => setInventoryView(view.id)}
+                  >{view.label}</button>)}
+                </nav>
+                <div className="panel-heading inventory-heading">
+                  <div>
+                    <p className="eyebrow">Inventario compartido / {currentInventoryView.label}</p>
+                    <h1>{currentInventoryView.label}</h1>
+                    <p className="section-description">{currentInventoryView.description}</p>
+                  </div>
+                  {inventoryView === 'devices'
+                    ? user.can_add_devices && <button className="add-device-button" onClick={openDeviceForm}><Plus size={17} />Agregar dispositivo</button>
+                    : user.can_manage_catalogs && <button className="add-device-button" onClick={() => openCatalogForm(inventoryView)}><Plus size={17} />Agregar {catalogAddLabels[inventoryView]}</button>}
+                </div>
+                {inventoryView === 'devices'
+                  ? <DeviceTable devices={visibleDevices} />
+                  : deviceOptions
+                    ? <CatalogTable kind={inventoryView} options={deviceOptions} search={search} />
+                    : <div className="loading">Cargando catálogo...</div>}
+              </section>}
               {section === 'backups' && <section className="panel full-panel">
                 <div className="panel-heading"><div><p className="eyebrow">Respaldos</p><h1>Políticas y ejecuciones</h1></div></div>
                 {!user.oxidized_enabled && <div className="info-banner">Integración con Oxidized desactivada. No se enviarán solicitudes hasta autorizar y habilitar la prueba.</div>}
@@ -428,7 +506,76 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
   )
 }
 
-type CatalogKind = 'units' | 'locations' | 'vendors' | 'models'
+type CatalogRow = {
+  id: number
+  name: string
+  type: string
+  parent: string
+  details: string
+}
+
+function CatalogTable({ kind, options, search }: {
+  kind: CatalogKind
+  options: DeviceOptions
+  search: string
+}) {
+  const choiceLabel = (choices: Choice[], value: string | null | undefined) =>
+    choices.find((choice) => choice.value === value)?.label || value || 'Sin clasificar'
+  const rows: CatalogRow[] = kind === 'units'
+    ? options.units.map((unit) => ({
+      id: unit.id,
+      name: unit.name,
+      type: choiceLabel(options.unit_types, unit.unit_type),
+      parent: unit.parent__name || 'Sin unidad superior',
+      details: unit.code || 'Sin código',
+    }))
+    : kind === 'locations'
+      ? options.locations.map((location) => ({
+        id: location.id,
+        name: location.name,
+        type: choiceLabel(options.location_types, location.location_type),
+        parent: location.unit__name || options.units.find((unit) => unit.id === location.unit_id)?.name || 'Sin unidad',
+        details: location.parent__name || location.description || 'Sin detalle',
+      }))
+      : kind === 'vendors'
+        ? options.vendors.map((vendor) => ({
+          id: vendor.id,
+          name: vendor.name,
+          type: 'Fabricante',
+          parent: `${options.models.filter((model) => model.vendor_id === vendor.id).length} modelos`,
+          details: vendor.website || 'Sin sitio web',
+        }))
+        : options.models.map((model) => ({
+          id: model.id,
+          name: model.name,
+          type: choiceLabel(options.device_types, model.device_type),
+          parent: model.vendor__name || 'Fabricante no especificado',
+          details: model.device_family || 'Sin familia',
+        }))
+  const filteredRows = rows.filter((row) =>
+    `${row.name} ${row.type} ${row.parent} ${row.details}`
+      .toLowerCase()
+      .includes(search.toLowerCase()),
+  )
+
+  if (!filteredRows.length) {
+    return <div className="empty-state"><Boxes size={30} /><h3>No hay registros para mostrar</h3><p>Agrega un registro o cambia el término de búsqueda.</p></div>
+  }
+
+  return (
+    <div className="table-wrap catalog-table">
+      <table>
+        <thead><tr><th>Nombre</th><th>Tipo</th><th>Relación</th><th>Información</th></tr></thead>
+        <tbody>{filteredRows.map((row) => <tr key={row.id}>
+          <td><strong className="catalog-name">{row.name}</strong></td>
+          <td>{row.type}</td>
+          <td>{row.parent}</td>
+          <td>{row.details}</td>
+        </tr>)}</tbody>
+      </table>
+    </div>
+  )
+}
 
 function CatalogForm({ kind, options, saving, onCancel, onSubmit }: {
   kind: CatalogKind
