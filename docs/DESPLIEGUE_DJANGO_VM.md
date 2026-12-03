@@ -18,6 +18,7 @@ Crear `backend/.env` fuera de Git con permisos `600` y las claves:
 - `DB_PORT=1433`
 - `DB_DRIVER=ODBC Driver 18 for SQL Server`
 - `CORS_ALLOWED_ORIGINS`
+- `CSRF_TRUSTED_ORIGINS=http://127.0.0.1:5173,http://localhost:5173`
 
 No almacenar la contraseña en comandos visibles ni publicar el archivo.
 

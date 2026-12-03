@@ -26,7 +26,16 @@ def login_view(request):
     if user is None or not user.is_active:
         return Response({"detail": "Credenciales invalidas."}, status=400)
     login(request, user)
-    return current_user(request)
+    return Response(
+        {
+            "id": user.id,
+            "username": user.username,
+            "first_name": user.first_name,
+            "last_name": user.last_name,
+            "is_superuser": user.is_superuser,
+            "is_staff": user.is_staff,
+        }
+    )
 
 
 @api_view(["POST"])
