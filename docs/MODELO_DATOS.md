@@ -218,6 +218,28 @@ Notas:
 
 Responsable principal: Santiago.
 
+### `BackupSettings`
+
+Configuración global singleton para la operación de respaldos.
+
+Campos:
+
+- `key`: clave única fija `global`.
+- `retention_max_versions`: cantidad máxima de referencias de versión conservadas por dispositivo en SIGRED.
+- `retention_days`: antigüedad máxima en días para esas referencias.
+- `max_retries`: máximo configurable reservado para el ejecutor de reintentos.
+- `failure_notification_email`: destinatario de alertas; no almacena credenciales de correo.
+- `updated_at`
+- `updated_by`
+
+Reglas:
+
+- Ambos límites de retención se aplican conjuntamente a los registros `ConfigVersion` de SIGRED.
+- La limpieza solo elimina referencias locales; no borra el historial técnico de Oxidized.
+- La retención se aplica al guardar la política y al registrar versiones nuevas.
+- El valor de reintentos se persiste, pero el ejecutor actual aún no procesa reintentos.
+- El destinatario se persiste, pero los correos no se envían hasta configurar y habilitar un backend de correo Django.
+
 ### `BackupPolicy`
 
 Define reglas de respaldo para un conjunto de dispositivos.

@@ -11,8 +11,13 @@ from accounts.api_views import (
 from .api_views import (
     csrf,
     current_user,
+    backup_settings,
     backup_run_list,
+    change_own_password,
     create_policy_run,
+    configuration_overview,
+    credential_profile_list_create,
+    credential_profile_update,
     inventory_summary,
     login_view,
     logout_view,
@@ -22,10 +27,21 @@ from .api_views import (
     policy_detail,
     policy_list,
     inventory_catalog_save,
+    oxidized_configuration,
+    test_oxidized_connection,
 )
 
 urlpatterns = [
     path("csrf/", csrf),
+    path("configuration/overview/", configuration_overview),
+    path("configuration/oxidized/", oxidized_configuration),
+    path("configuration/oxidized/test/", test_oxidized_connection),
+    path("configuration/backup-settings/", backup_settings),
+    path("configuration/credentials/", credential_profile_list_create),
+    path(
+        "configuration/credentials/<int:profile_id>/",
+        credential_profile_update,
+    ),
     path("accounts/users/", user_list_create),
     path("accounts/users/<int:user_id>/", user_update),
     path("accounts/roles/", role_list_create),
@@ -33,6 +49,7 @@ urlpatterns = [
     path("accounts/permissions/", permission_list),
     path("auth/login/", login_view),
     path("auth/logout/", logout_view),
+    path("auth/change-password/", change_own_password),
     path("auth/me/", current_user),
     path("inventory/summary/", inventory_summary),
     path("inventory/devices/", inventory_device_list_create),

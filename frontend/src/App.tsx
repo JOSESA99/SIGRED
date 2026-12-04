@@ -14,6 +14,7 @@ import {
   Pencil,
   Plus,
   Search,
+  Settings,
   Shield,
   Trash2,
   Sun,
@@ -48,6 +49,11 @@ type User = {
   can_change_roles: boolean
   can_delete_roles: boolean
   can_manage_direct_permissions: boolean
+  can_view_credential_profiles: boolean
+  can_add_credential_profiles: boolean
+  can_change_credential_profiles: boolean
+  can_view_backup_settings: boolean
+  can_change_backup_settings: boolean
   oxidized_enabled: boolean
 }
 
@@ -74,6 +80,32 @@ type ManagedRole = {
   is_protected: boolean
   permission_ids: number[]
 }
+
+type CredentialProfile = {
+  id: number
+  name: string
+  purpose: string
+  auth_type: string
+  storage_reference: string
+  is_active: boolean
+  notes: string
+  created_at: string
+  updated_at: string
+}
+
+type BackupSettings = {
+  key: string
+  retention_max_versions: number
+  retention_days: number
+  max_retries: number
+  failure_notification_email: string
+  updated_at: string
+}
+
+type BackupSettingsFormValues = Pick<BackupSettings,
+  'retention_max_versions' | 'retention_days' | 'max_retries' | 'failure_notification_email'
+>
+type CredentialProfileValues = Omit<CredentialProfile, 'id' | 'created_at' | 'updated_at'>
 
 type ManagedPermission = {
   id: number
@@ -171,6 +203,20 @@ const catalogAddLabels: Record<CatalogKind, string> = {
   locations: 'ubicación',
   vendors: 'fabricante',
   models: 'modelo',
+}
+const credentialPurposeLabels: Record<string, string> = {
+  backup: 'Respaldos',
+  monitoring: 'Monitoreo',
+  admin: 'Administración',
+  api: 'API',
+}
+const credentialAuthTypeLabels: Record<string, string> = {
+  ssh_password: 'SSH con contraseña (referencia)',
+  ssh_key: 'SSH con llave (referencia)',
+  snmp_v2: 'SNMP v2 (referencia)',
+  snmp_v3: 'SNMP v3 (referencia)',
+  api_token: 'Token API (referencia)',
+  other: 'Otro',
 }
 
 type DeviceFormValues = {
@@ -420,7 +466,7 @@ function AppShell({ user, theme, onToggleTheme, onLogout }: {
   onToggleTheme: () => void
   onLogout: () => void
 }) {
-  const [section, setSection] = useState<'overview' | 'inventory' | 'backups' | 'administration'>('overview')
+  const [section, setSection] = useState<'overview' | 'inventory' | 'backups' | 'administration' | 'settings'>('overview')
   const [inventoryView, setInventoryView] = useState<InventoryView>('devices')
   const [adminView, setAdminView] = useState<'users' | 'roles'>(user.can_view_users ? 'users' : 'roles')
   const [inventoryMenuOpen, setInventoryMenuOpen] = useState(false)
@@ -725,6 +771,7 @@ function AppShell({ user, theme, onToggleTheme, onLogout }: {
             </div>
           </div>}
           <button className={section === 'backups' ? 'active' : ''} onClick={() => setSection('backups')} disabled={!user.can_view_backups}><History size={19} />Respaldos</button>
+          <button className={section === 'settings' ? 'active' : ''} onClick={() => setSection('settings')}><Settings size={19} />Configuración</button>
           {(user.can_view_users || user.can_view_roles) && <div className="sidebar-menu-group">
             <button
               className={`sidebar-group-toggle ${section === 'administration' ? 'active' : ''}`}
@@ -759,7 +806,7 @@ function AppShell({ user, theme, onToggleTheme, onLogout }: {
 
       <main className="main-area">
         <header className="topbar">
-          <div className="search-box"><Search size={18} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder={section === 'inventory' ? `Buscar ${currentInventoryView.label.toLowerCase()}...` : section === 'administration' ? 'Buscar en Seguridad...' : 'Buscar dispositivo...'} /></div>
+          <div className="search-box"><Search size={18} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder={section === 'inventory' ? `Buscar ${currentInventoryView.label.toLowerCase()}...` : section === 'administration' ? 'Buscar en Seguridad...' : section === 'settings' ? 'Buscar en Configuración...' : 'Buscar dispositivo...'} /></div>
           <div className="header-actions">
             <button
               className="theme-toggle"
@@ -863,6 +910,7 @@ function AppShell({ user, theme, onToggleTheme, onLogout }: {
                 <div className="run-history"><div className="panel-heading"><div><p className="eyebrow">Actividad reciente</p><h2>Historial de ejecuciones</h2></div></div>{runs.length ? <div className="run-list">{runs.map((run) => <article className="run-row" key={run.id}><div><strong>{run.policy_name}</strong><span>#{run.id} · {new Date(run.created_at).toLocaleString('es-PE')}</span><small>{run.summary}</small>{run.attempts.map((attempt) => <small key={attempt.id}>{attempt.device_name}: {statusLabels[attempt.status] || attempt.status}{attempt.error_message ? ` - ${attempt.error_message}` : ''}</small>)}</div><span className={`status ${run.status === 'success' ? 'success' : ''}`}>{statusLabels[run.status] || run.status}</span></article>)}</div> : <div className="empty-state"><History size={28} /><p>Aún no hay ejecuciones registradas.</p></div>}</div>
               </section>}
               {section === 'administration' && <AdministrationPanel key={adminView} user={user} search={search} view={adminView} />}
+              {section === 'settings' && <ConfigurationPanel user={user} search={search} />}
             </>
           )}
         </div>
@@ -912,6 +960,372 @@ function RecentRuns({ runs, canViewDevices, onViewFailedDevice, onShowAll }: {
         ))}</div>
         : <div className="empty-state"><History size={28} /><p>Aún no hay ejecuciones registradas.</p></div>}
     </section>
+  )
+}
+
+function ConfigurationPanel({ user, search }: { user: User; search: string }) {
+  const [environment, setEnvironment] = useState('')
+  const [oxidized, setOxidized] = useState<{ enabled: boolean; base_url: string; timeout_seconds: number } | null>(null)
+  const [backupSettings, setBackupSettings] = useState<BackupSettings | null>(null)
+  const [settingsForm, setSettingsForm] = useState<BackupSettingsFormValues | null>(null)
+  const [profiles, setProfiles] = useState<CredentialProfile[]>([])
+  const [profileForm, setProfileForm] = useState<CredentialProfile | 'new' | null>(null)
+  const [profileStatus, setProfileStatus] = useState('true')
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [testingOxidized, setTestingOxidized] = useState(false)
+  const [connectionResult, setConnectionResult] = useState<{ connected: boolean; message: string } | null>(null)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [currentPassword, setCurrentPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [savingPassword, setSavingPassword] = useState(false)
+
+  useEffect(() => {
+    let cancelled = false
+    async function load() {
+      setLoading(true)
+      setError('')
+      const requests: Promise<void>[] = [
+        api<{ environment: string }>('/api/configuration/overview/')
+          .then((result) => { if (!cancelled) setEnvironment(result.environment) })
+          .catch((err) => { if (!cancelled) setError(err instanceof Error ? err.message : 'No se pudo consultar el entorno.') }),
+      ]
+      if (user.can_view_backups) {
+        requests.push(
+          api<typeof oxidized>('/api/configuration/oxidized/')
+            .then((result) => { if (!cancelled && result) setOxidized(result) })
+            .catch((err) => { if (!cancelled) setError(err instanceof Error ? err.message : 'No se pudo consultar Oxidized.') }),
+        )
+      }
+      if (user.can_view_backup_settings) {
+        requests.push(
+          api<BackupSettings>('/api/configuration/backup-settings/')
+            .then((result) => {
+              if (!cancelled) {
+                setBackupSettings(result)
+                setSettingsForm({
+                  retention_max_versions: result.retention_max_versions,
+                  retention_days: result.retention_days,
+                  max_retries: result.max_retries,
+                  failure_notification_email: result.failure_notification_email,
+                })
+              }
+            })
+            .catch((err) => { if (!cancelled) setError(err instanceof Error ? err.message : 'No se pudo cargar la configuración de respaldos.') }),
+        )
+      }
+      if (user.can_view_credential_profiles) {
+        requests.push(
+          api<{ profiles: CredentialProfile[] }>('/api/configuration/credentials/')
+            .then((result) => { if (!cancelled) setProfiles(result.profiles) })
+            .catch((err) => { if (!cancelled) setError(err instanceof Error ? err.message : 'No se pudieron cargar los perfiles de credenciales.') }),
+        )
+      }
+      await Promise.all(requests)
+      if (!cancelled) setLoading(false)
+    }
+    void load()
+    return () => { cancelled = true }
+  }, [
+    user.can_view_backups,
+    user.can_view_backup_settings,
+    user.can_view_credential_profiles,
+  ])
+
+  async function testOxidized() {
+    setTestingOxidized(true)
+    setConnectionResult(null)
+    try {
+      const result = await api<{ connected: boolean; node_count: number }>('/api/configuration/oxidized/test/', {
+        method: 'POST',
+      })
+      setConnectionResult({
+        connected: result.connected,
+        message: `Conexión correcta. Nodos disponibles: ${result.node_count}.`,
+      })
+    } catch (err) {
+      setConnectionResult({
+        connected: false,
+        message: err instanceof Error ? err.message : 'No se pudo conectar con Oxidized.',
+      })
+    } finally {
+      setTestingOxidized(false)
+    }
+  }
+
+  async function saveProfile(values: Partial<CredentialProfileValues>, profileId?: number) {
+    setSaving(true)
+    setError('')
+    setNotice('')
+    try {
+      const result = await api<CredentialProfile>(
+        `/api/configuration/credentials/${profileId ? `${profileId}/` : ''}`,
+        {
+          method: profileId ? 'PATCH' : 'POST',
+          body: JSON.stringify(values),
+        },
+      )
+      setProfiles((current) => profileId
+        ? current.map((profile) => profile.id === profileId ? result : profile)
+        : [...current, result].sort((a, b) => a.name.localeCompare(b.name)))
+      setProfileForm(null)
+      setNotice('Perfil de credenciales guardado.')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo guardar el perfil de credenciales.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function deactivateProfile(profile: CredentialProfile) {
+    if (!profile.is_active) return
+    if (!window.confirm(`¿Desactivar "${profile.name}"? La referencia y sus datos asociados se conservarán.`)) return
+    await saveProfile({ is_active: false }, profile.id)
+  }
+
+  async function saveSettings(event: FormEvent) {
+    event.preventDefault()
+    if (!settingsForm || !backupSettings) return
+    const retentionChanged = settingsForm.retention_max_versions !== backupSettings.retention_max_versions
+      || settingsForm.retention_days !== backupSettings.retention_days
+    if (retentionChanged && !window.confirm(
+      'Aplicar estos límites puede eliminar referencias antiguas de versiones en SIGRED. No se borrará el historial almacenado en Oxidized. ¿Continuar?',
+    )) return
+    setSaving(true)
+    setError('')
+    setNotice('')
+    try {
+      const result = await api<BackupSettings>('/api/configuration/backup-settings/', {
+        method: 'PATCH',
+        body: JSON.stringify(settingsForm),
+      })
+      setBackupSettings(result)
+      setSettingsForm({
+        retention_max_versions: result.retention_max_versions,
+        retention_days: result.retention_days,
+        max_retries: result.max_retries,
+        failure_notification_email: result.failure_notification_email,
+      })
+      setNotice('Parámetros generales guardados.')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo guardar la configuración.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function changePassword(event: FormEvent) {
+    event.preventDefault()
+    setError('')
+    setNotice('')
+    if (newPassword !== confirmPassword) {
+      setError('La nueva contraseña y su confirmación no coinciden.')
+      return
+    }
+    setSavingPassword(true)
+    try {
+      await api('/api/auth/change-password/', {
+        method: 'POST',
+        body: JSON.stringify({
+          current_password: currentPassword,
+          new_password: newPassword,
+        }),
+      })
+      setCurrentPassword('')
+      setNewPassword('')
+      setConfirmPassword('')
+      setNotice('Contraseña actualizada correctamente.')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo cambiar la contraseña.')
+    } finally {
+      setSavingPassword(false)
+    }
+  }
+
+  const filteredProfiles = profiles.filter((profile) =>
+    `${profile.name} ${profile.purpose} ${profile.auth_type} ${profile.storage_reference} ${profile.notes}`
+      .toLowerCase()
+      .includes(search.toLowerCase())
+    && (!profileStatus || String(profile.is_active) === profileStatus),
+  )
+
+  return (
+    <section className="configuration-page">
+      <div className="page-heading">
+        <div><p className="eyebrow">Administración del sistema</p><h1>Configuración</h1></div>
+        <span className={`environment ${environment === 'PRODUCTION' ? 'production' : ''}`}>{environment || 'Entorno'}</span>
+      </div>
+      {error && !profileForm && <div className="error-banner">{error}</div>}
+      {notice && <div className="success-banner">{notice}</div>}
+      {loading
+        ? <div className="loading">Cargando configuración...</div>
+        : <div className="configuration-grid">
+          {user.can_view_backups && <section className="panel settings-card">
+            <div className="panel-heading"><div><p className="eyebrow">Integración</p><h2>Oxidized</h2></div></div>
+            {oxidized
+              ? <div className="settings-card-content">
+                <dl className="configuration-details">
+                  <div><dt>Estado</dt><dd><span className={`status ${oxidized.enabled ? 'success' : ''}`}>{oxidized.enabled ? 'Activada' : 'Desactivada'}</span></dd></div>
+                  <div><dt>URL configurada</dt><dd><code>{oxidized.base_url}</code></dd></div>
+                  <div><dt>Timeout</dt><dd>{oxidized.timeout_seconds} segundos</dd></div>
+                </dl>
+                <button className="primary-button settings-primary-button" type="button" onClick={() => void testOxidized()} disabled={testingOxidized || !user.can_execute_backups} title={!user.can_execute_backups ? 'Necesitas permiso para ejecutar respaldos.' : undefined}>
+                  {testingOxidized ? 'Probando...' : 'Probar conexión con Oxidized'}
+                </button>
+                {!user.can_execute_backups && <p className="settings-hint">No tienes permiso para probar la conexión.</p>}
+                {connectionResult && <p className={connectionResult.connected ? 'settings-result success-text' : 'settings-result error-text'} role="status">{connectionResult.message}</p>}
+              </div>
+              : <div className="settings-card-content"><p className="settings-hint">No se pudo cargar el estado de Oxidized.</p></div>}
+          </section>}
+
+          {user.can_view_backup_settings && settingsForm && <section className="panel settings-card">
+            <div className="panel-heading"><div><p className="eyebrow">Respaldos</p><h2>Parámetros generales</h2></div></div>
+            <form className="device-form settings-form" onSubmit={(event) => void saveSettings(event)}>
+              <label>Máximo de versiones por dispositivo
+                <input type="number" min="1" value={settingsForm.retention_max_versions} disabled={!user.can_change_backup_settings} onChange={(event) => setSettingsForm((current) => current && ({ ...current, retention_max_versions: Number(event.target.value) }))} />
+              </label>
+              <label>Días máximos de retención
+                <input type="number" min="1" value={settingsForm.retention_days} disabled={!user.can_change_backup_settings} onChange={(event) => setSettingsForm((current) => current && ({ ...current, retention_days: Number(event.target.value) }))} />
+              </label>
+              <p className="wide-field settings-hint">Se aplican ambos límites a las referencias de SIGRED. No se elimina el historial técnico almacenado en Oxidized.</p>
+              <label>Máximo de reintentos
+                <input type="number" min="0" max="32767" value={settingsForm.max_retries} disabled={!user.can_change_backup_settings} onChange={(event) => setSettingsForm((current) => current && ({ ...current, max_retries: Number(event.target.value) }))} />
+              </label>
+              <label>Correo para alertas de fallos
+                <input type="email" maxLength={254} value={settingsForm.failure_notification_email} disabled={!user.can_change_backup_settings} onChange={(event) => setSettingsForm((current) => current && ({ ...current, failure_notification_email: event.target.value }))} />
+              </label>
+              <p className="wide-field settings-hint">El límite de reintentos se guarda, pero el ejecutor automático todavía no está implementado. El correo se guarda como destinatario; el envío requiere un backend Django de correo configurado.</p>
+              {user.can_change_backup_settings && <div className="form-actions"><button className="primary-button" type="submit" disabled={saving}>{saving ? 'Guardando...' : 'Guardar parámetros'}</button></div>}
+            </form>
+          </section>}
+
+          {user.can_view_credential_profiles && <section className="panel settings-card settings-card-wide">
+            <div className="panel-heading">
+              <div><p className="eyebrow">Seguridad</p><h2>Perfiles de credenciales</h2></div>
+              {user.can_add_credential_profiles && <button className="add-device-button" type="button" onClick={() => { setError(''); setProfileForm('new') }}><Plus size={17} />Agregar perfil</button>}
+            </div>
+            <p className="settings-hint settings-card-content">Se administra únicamente la referencia al almacén seguro. No ingreses contraseñas, llaves privadas ni tokens en SIGRED.</p>
+            <div className="filter-bar">
+              <select aria-label="Filtrar perfiles por estado" value={profileStatus} onChange={(event) => setProfileStatus(event.target.value)}>
+                <option value="true">Activos</option><option value="false">Inactivos</option><option value="">Todos los estados</option>
+              </select>
+            </div>
+            {filteredProfiles.length
+              ? <div className="table-wrap">
+                <table>
+                  <thead><tr><th>Nombre</th><th>Uso</th><th>Tipo</th><th>Referencia segura</th><th>Estado</th>{user.can_change_credential_profiles && <th>Acciones</th>}</tr></thead>
+                  <tbody>{filteredProfiles.map((profile) => <tr key={profile.id}>
+                    <td><strong className="catalog-name">{profile.name}</strong></td>
+                    <td>{credentialPurposeLabels[profile.purpose] || profile.purpose}</td>
+                    <td>{credentialAuthTypeLabels[profile.auth_type] || profile.auth_type}</td>
+                    <td><code>{profile.storage_reference}</code></td>
+                    <td><span className={`status ${profile.is_active ? 'success' : ''}`}>{profile.is_active ? 'Activo' : 'Inactivo'}</span></td>
+                    {user.can_change_credential_profiles && <td className="action-cell">
+                      <button className="table-action-button edit" type="button" onClick={() => { setError(''); setProfileForm(profile) }}><Pencil size={15} aria-hidden="true" /><span>Editar</span></button>
+                      {profile.is_active && <button className="table-action-button deactivate" type="button" onClick={() => void deactivateProfile(profile)} disabled={saving}><Ban size={15} aria-hidden="true" /><span>Desactivar</span></button>}
+                    </td>}
+                  </tr>)}</tbody>
+                </table>
+              </div>
+              : <div className="empty-state"><Shield size={28} /><h3>No hay perfiles para mostrar</h3><p>Agrega un perfil o cambia la búsqueda o el filtro de estado.</p></div>}
+          </section>}
+
+          <section className="panel settings-card">
+            <div className="panel-heading"><div><p className="eyebrow">Cuenta personal</p><h2>Cambiar contraseña</h2></div></div>
+            <form className="device-form settings-form" onSubmit={(event) => void changePassword(event)}>
+              <label className="wide-field">Contraseña actual
+                <input type="password" autoComplete="current-password" required value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} />
+              </label>
+              <label>Nueva contraseña
+                <input type="password" autoComplete="new-password" required value={newPassword} onChange={(event) => setNewPassword(event.target.value)} />
+              </label>
+              <label>Confirmar nueva contraseña
+                <input type="password" autoComplete="new-password" required value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} />
+              </label>
+              <div className="form-actions"><button className="primary-button" type="submit" disabled={savingPassword}>{savingPassword ? 'Actualizando...' : 'Actualizar contraseña'}</button></div>
+            </form>
+          </section>
+        </div>}
+      {profileForm && <CredentialProfileForm
+        key={profileForm === 'new' ? 'new' : profileForm.id}
+        record={profileForm === 'new' ? undefined : profileForm}
+        saving={saving}
+        error={error}
+        onCancel={() => setProfileForm(null)}
+        onSubmit={saveProfile}
+      />}
+    </section>
+  )
+}
+
+function CredentialProfileForm({ record, saving, error, onCancel, onSubmit }: {
+  record?: CredentialProfile
+  saving: boolean
+  error: string
+  onCancel: () => void
+  onSubmit: (values: CredentialProfileValues, profileId?: number) => Promise<void>
+}) {
+  const [values, setValues] = useState<CredentialProfileValues>(() => ({
+    name: record?.name || '',
+    purpose: record?.purpose || 'backup',
+    auth_type: record?.auth_type || 'ssh_password',
+    storage_reference: record?.storage_reference || '',
+    is_active: record?.is_active ?? true,
+    notes: record?.notes || '',
+  }))
+
+  function submit(event: FormEvent) {
+    event.preventDefault()
+    void onSubmit(values, record?.id)
+  }
+
+  return (
+    <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) onCancel() }}>
+      <section className="device-modal credential-profile-modal" role="dialog" aria-modal="true" aria-labelledby="credential-profile-title">
+        <div className="modal-heading">
+          <div><p className="eyebrow">Seguridad / referencias seguras</p><h2 id="credential-profile-title">{record ? 'Editar perfil' : 'Agregar perfil'}</h2></div>
+          <button className="icon-button" type="button" onClick={onCancel} disabled={saving} aria-label="Cerrar formulario">×</button>
+        </div>
+        <p className="form-notice">No ingreses secretos. Este perfil solo conserva una referencia a un almacén seguro externo.</p>
+        {error && <div className="error-banner">{error}</div>}
+        <form className="device-form settings-form" onSubmit={submit}>
+          <label>Nombre
+            <input required maxLength={120} value={values.name} onChange={(event) => setValues((current) => ({ ...current, name: event.target.value }))} />
+          </label>
+          <label>Uso
+            <select value={values.purpose} onChange={(event) => setValues((current) => ({ ...current, purpose: event.target.value }))}>
+              <option value="backup">Respaldos</option>
+              <option value="monitoring">Monitoreo</option>
+              <option value="admin">Administración</option>
+              <option value="api">API</option>
+            </select>
+          </label>
+          <label>Tipo de autenticación
+            <select value={values.auth_type} onChange={(event) => setValues((current) => ({ ...current, auth_type: event.target.value }))}>
+              <option value="ssh_password">SSH con contraseña (referencia)</option>
+              <option value="ssh_key">SSH con llave (referencia)</option>
+              <option value="snmp_v2">SNMP v2 (referencia)</option>
+              <option value="snmp_v3">SNMP v3 (referencia)</option>
+              <option value="api_token">Token API (referencia)</option>
+              <option value="other">Otro</option>
+            </select>
+          </label>
+          <label className="wide-field">Referencia en el almacén seguro
+            <input required maxLength={255} value={values.storage_reference} onChange={(event) => setValues((current) => ({ ...current, storage_reference: event.target.value }))} placeholder="vault://ruta/al/secreto" />
+          </label>
+          <label className="wide-field">Notas
+            <textarea rows={3} value={values.notes} onChange={(event) => setValues((current) => ({ ...current, notes: event.target.value }))} />
+          </label>
+          <label className="demo-check"><input type="checkbox" checked={values.is_active} onChange={(event) => setValues((current) => ({ ...current, is_active: event.target.checked }))} />Perfil activo</label>
+          <div className="form-actions">
+            <button className="secondary-button" type="button" onClick={onCancel} disabled={saving}>Cancelar</button>
+            <button className="primary-button" type="submit" disabled={saving}>{saving ? 'Guardando...' : 'Guardar perfil'}</button>
+          </div>
+        </form>
+      </section>
+    </div>
   )
 }
 
