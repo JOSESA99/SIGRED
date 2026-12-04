@@ -11,21 +11,6 @@ class TimeStampedModel(models.Model):
         abstract = True
 
 
-class SuperiorUnit(TimeStampedModel):
-    name = models.CharField(max_length=150)
-    city = models.CharField(max_length=100, blank=True)
-    description = models.TextField(blank=True)
-    is_active = models.BooleanField(default=True)
-
-    class Meta:
-        ordering = ["name"]
-        verbose_name = "unidad superior"
-        verbose_name_plural = "unidades superiores"
-
-    def __str__(self):
-        return self.name
-
-
 class InstitutionalUnit(TimeStampedModel):
     class UnitType(models.TextChoices):
         OTI = "oti", "OTI"
@@ -47,13 +32,6 @@ class InstitutionalUnit(TimeStampedModel):
         blank=True,
         null=True,
         related_name="children",
-    )
-    superior_unit = models.ForeignKey(
-        SuperiorUnit,
-        on_delete=models.PROTECT,
-        blank=True,
-        null=True,
-        related_name="institutional_units",
     )
     is_active = models.BooleanField(default=True)
 

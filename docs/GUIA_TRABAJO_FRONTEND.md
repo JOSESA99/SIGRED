@@ -1,52 +1,72 @@
-# Guia compartida para el frontend de SIGRED
+# Guía de Diseño y Desarrollo Frontend de SIGRED (React + TailAdmin)
 
-Esta guia mantiene coherente el frontend compartido. El alcance de Santiago en esta entrega comprende inventario y respaldos/configuraciones; monitoreo e incidentes corresponden a Kevin y no son tareas de Santiago.
+Esta guía define la arquitectura visual, la estructura de pantallas y las reglas de integración del frontend único de **SIGRED** (Sistema de Gestión de Red - OTI UNSM), utilizando **React + TypeScript + Tailwind CSS** con la plantilla gratuita de **TailAdmin**.
 
-## Regla principal
+> [!IMPORTANT]
+> El frontend es únicamente la capa de presentación. **No modifica ni reemplaza** la lógica de negocio, modelos, migraciones ni permisos del backend en Django. Toda integración interna (como la recolección real de configuraciones mediante **Oxidized**) vive en el backend y se expone al frontend mediante la API de Django.
 
-Habra un solo frontend de SIGRED. Inventario, respaldos/configuraciones y las capacidades compartidas de usuarios/permisos se mantienen dentro de la misma aplicacion. No agregar pantallas de monitoreo o incidentes al alcance de Santiago.
+---
 
-## Orden de trabajo
+## 1. Principios generales
 
-1. Confirmar el modelo y los flujos del modulo en el backend.
-2. Exponer esos flujos mediante una API comun.
-3. Documentar estados, permisos, errores y datos esperados.
-4. Reutilizar la identidad visual y componentes existentes del frontend React/TypeScript.
-5. Trasladar a pantallas React las funciones de inventario y respaldos que hoy solo se operan desde Django Admin.
-6. Completar las API protegidas necesarias sin duplicar reglas de negocio ni exponer secretos.
+1. **Un solo frontend:** Inventario, Respaldos/Configuraciones y Administración de usuarios/permisos conviven en una sola aplicación React.
+2. **Backend como fuente de verdad:** Django controla la autenticación, los permisos por rol/grupo y las reglas de negocio. Ocultar botones en React es solo visual; la seguridad real se valida en la API de Django.
+3. **Sin secretos en el cliente:** Nunca almacenar ni mostrar credenciales de dispositivos, tokens de Oxidized ni variables de `backend/.env` en el navegador.
+4. **Datos de demostración claros:** Mientras no haya conexión con equipos reales o con Oxidized activo, los registros de prueba (`is_demo=True`) deben mostrarse claramente identificados como `DEMO` en la interfaz.
 
-## Estructura visual que debe compartir todo SIGRED
+---
 
-- Barra lateral unica para Inventario, Respaldos y Administracion.
-- Cabecera comun con usuario, notificaciones y entorno.
-- Tablas con el mismo buscador, filtros, paginacion y estados vacios.
-- Etiquetas de estado con colores consistentes.
-- Formularios, confirmaciones y mensajes de error reutilizables.
-- Pantalla de detalle de dispositivo como punto de union entre inventario y respaldos.
-- Control de acceso por permisos recibidos desde el backend.
+## 2. Plantilla visual: TailAdmin (Free / MIT)
 
-## Responsabilidades
+Se adopta la estructura y componentes de **TailAdmin React + TypeScript + Tailwind CSS** (versión gratuita/open-source) para lograr una interfaz limpia, moderna y responsiva:
 
-- Santiago mantiene los flujos y pantallas de respaldos y configuraciones.
-- Kevin mantiene los flujos y pantallas de monitoreo e incidentes.
-- Ambos acuerdan y reutilizan navegacion, componentes, tipos, permisos e inventario compartido.
-- Ningun modulo debe crear una segunda estructura de navegacion o un sistema visual independiente.
+* **Layout principal:**
+  * **Sidebar (Barra lateral única):** Navegación agrupada por módulos (`Dashboard`, `Inventario`, `Respaldos`, `Administración`).
+  * **Header (Cabecera común):** Buscador rápido, indicador de entorno (`DEMO` / `PRODUCCIÓN`), notificaciones de ejecuciones recientes y menú del usuario autenticado.
+* **Componentes reutilizables de TailAdmin:**
+  * **Cards de resumen:** KPIs en el panel principal (total de dispositivos, respaldos exitosos, fallidos, cobertura).
+  * **Tablas:** Con buscador, filtros por unidad/estado, paginación y estado vacío (*empty state*).
+  * **Badges de estado:** Colores consistentes (`success` verde, `warning` ámbar, `danger` rojo, `info` azul, `demo` gris/violeta).
+  * **Modales y formularios:** Para crear/editar registros, confirmar ejecuciones manuales de respaldo y aprobar recuperaciones.
 
-## Criterios de interfaz
+### Identidad visual (UNSM)
+* Mantener la sobriedad institucional de la **Universidad Nacional de San Martín (UNSM)** sobre la base de TailAdmin (modo claro por defecto, con soporte opcional de modo oscuro de TailAdmin).
+* Usar colores semánticos consistentes para estados operativos (activo, inactivo, en cola, exitoso, error).
 
-- Mantener React, TypeScript y la estructura visual que ya existen; no iniciar otra plantilla o frontend.
-- Mantener una secuencia simple de inventario: catálogo editable de unidades superiores/sedes, unidades institucionales que seleccionan una sede, ubicaciones concretas asociadas a una unidad y dispositivos asignados a esas ubicaciones.
-- No confundir la sede/unidad superior con la ubicación física del dispositivo ni con una unidad institucional padre.
-- Usar controles accesibles y adaptables a pantallas pequenas.
-- Reutilizar tablas, formularios, filtros, paginacion, estados vacios y mensajes de error.
-- Respetar la identidad visual de la UNSM sin selectores fragiles ni estilos duplicados.
-- Mantener Django como fuente de autenticacion, permisos y reglas de negocio.
-- No guardar ni mostrar secretos de integraciones o credenciales de dispositivos.
+---
 
-## Pendientes de interfaz
+## 3. Pantallas principales (Alcance Inventario y Respaldos)
 
-- Completar la paridad de inventario y respaldos entre Django Admin y React, priorizando los flujos que el usuario necesita operar.
-- Revisar el contrato de API, errores, filtros y permisos para cada pantalla que se traslade.
-- Mantener autenticacion y permisos respaldados por Django; no confiar solo en ocultar botones en el navegador.
+### A. Panel General (Dashboard)
+* Resumen de dispositivos registrados vs. dispositivos con respaldo reciente.
+* Últimas ejecuciones de respaldo (manuales y programadas) con su estado.
+* Accesos rápidos a dispositivos con fallos recientes.
 
-El panel administrativo de Django permite operar modelos, pero no sustituye las pantallas React esperadas por el usuario. Que una opcion exista en Admin no significa que ya este implementada en React.
+### B. Módulo de Inventario
+Secuencia jerárquica clara y editable:
+1. **Unidades superiores / Sedes** (catálogo editable).
+2. **Unidades institucionales / Facultades** (asociadas a una sede).
+3. **Ubicaciones físicas** (asociadas a una unidad).
+4. **Dispositivos de red** (fabricante, modelo, IP de administración, tipo, estado, capacidades e identificadores externos como Oxidized).
+5. **Detalle de dispositivo:** Vista central que une los datos del equipo con su historial de respaldos, versiones de configuración y acciones disponibles.
+
+### C. Módulo de Respaldos y Configuraciones
+1. **Políticas y programaciones:** Listado, creación y activación/desactivación de políticas de respaldo.
+2. **Ejecuciones e intentos:** Historial de ejecuciones (manuales, programadas o simuladas) y detalle por dispositivo (estado, errores, reintentos).
+3. **Historial de versiones:** Lista de configuraciones guardadas por dispositivo, con descarga/visualización de lectura.
+4. **Comparación (Diff):** Vista lado a lado o unificada para comparar cambios entre dos versiones de configuración.
+5. **Planes de recuperación supervisada:** Flujo para preparar, aprobar y registrar recuperaciones (respetando permisos diferenciados).
+
+### D. Administración y Auditoría
+* Gestión básica de usuarios, grupos funcionales y permisos recibidos desde Django.
+* Los cinco roles iniciales de SIGRED son protegidos; solo se pueden eliminar roles personalizados sin usuarios asignados. La API debe hacer cumplir esta restricción, además de reflejarla en la interfaz.
+* Registro de auditoría de acciones relevantes (quién ejecutó un respaldo, quién aprobó una recuperación).
+
+---
+
+## 4. Flujo de trabajo para conectar con Django
+
+1. **Verificar el endpoint en Django:** Confirmar que la vista/API existe y devuelve los campos y códigos de error esperados.
+2. **Definir tipos en TypeScript:** Crear las interfaces en `frontend/src/types/` según el contrato de la API.
+3. **Consumir desde el servicio HTTP:** Centralizar las llamadas en `frontend/src/services/` respetando autenticación (sesión/CSRF o JWT según configuración de Django).
+4. **Construir la vista con TailAdmin:** Usar los componentes de tabla, formulario y modal de TailAdmin sin duplicar lógica de negocio.

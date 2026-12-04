@@ -3,6 +3,13 @@ from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand
 from django.db import transaction
 
+from accounts.role_policy import (
+    ROLE_ADMINISTRATORS,
+    ROLE_BACKUP_MANAGERS,
+    ROLE_INVENTORY_MANAGERS,
+    ROLE_MONITORING_MANAGERS,
+    ROLE_READ_ONLY,
+)
 from backups.models import BackupPolicy, BackupPolicyDevice, BackupSchedule
 from inventory.models import (
     Device,
@@ -15,33 +22,33 @@ from inventory.models import (
 
 
 ROLE_PERMISSION_RULES = {
-    "Administradores SIGRED": {
+    ROLE_ADMINISTRATORS: {
         "inventory": {"add", "change", "delete", "view"},
         "backups": {"add", "change", "delete", "view"},
     },
-    "Gestores de inventario": {
+    ROLE_INVENTORY_MANAGERS: {
         "inventory": {"add", "change", "view"},
     },
-    "Gestores de respaldos": {
+    ROLE_BACKUP_MANAGERS: {
         "inventory": {"view"},
         "backups": {"add", "change", "view"},
     },
-    "Gestores de monitoreo": {
+    ROLE_MONITORING_MANAGERS: {
         "inventory": {"view"},
     },
-    "Consulta SIGRED": {
+    ROLE_READ_ONLY: {
         "inventory": {"view"},
         "backups": {"view"},
     },
 }
 
 ROLE_EXTRA_PERMISSIONS = {
-    "Administradores SIGRED": {
+    ROLE_ADMINISTRATORS: {
         "execute_backuprun",
         "approve_restoreplan",
         "execute_restoreplan",
     },
-    "Gestores de respaldos": {"execute_backuprun"},
+    ROLE_BACKUP_MANAGERS: {"execute_backuprun"},
 }
 
 

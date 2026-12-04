@@ -120,7 +120,6 @@ Resultado: `[X] 0001_initial`.
 - App de monitoreo/incidentes.
 - Seguimiento de resultados reales devueltos por Oxidized y programador periódico para políticas activas.
 - Integración real con Oxidized.
-- Integración real con Zabbix.
 - Flujos de auditoría, reportes y paneles.
 - Ampliación de pruebas automatizadas para restricciones, permisos y futuros módulos.
 

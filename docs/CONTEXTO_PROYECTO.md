@@ -45,12 +45,12 @@ Responsable principal: Santiago.
 
 ## Integraciones previstas
 
-Se contempla utilizar Oxidized como motor de recolección de configuraciones y Zabbix como motor de monitoreo.
+Se contempla utilizar Oxidized como motor de recolección de configuraciones.
 
 SIGRED aportará la aplicación propia, los flujos de trabajo, la integración, los permisos, la trazabilidad y las vistas unificadas. Debe documentarse claramente qué desarrolla el equipo y qué proporcionan las herramientas externas.
 
-Las integraciones con Oxidized y Zabbix todavía no están instaladas ni verificadas.
+La integración con Oxidized todavía no está instalada ni verificada.
 
-No se debe duplicar automáticamente en SQL Server todo el historial de métricas de Zabbix ni almacenar sin evaluación todas las configuraciones como campos de texto. Debe definirse qué información pertenece a SIGRED y qué conserva cada motor.
+No se debe almacenar sin evaluación todas las configuraciones como campos de texto en SQL Server. Debe definirse qué información pertenece a SIGRED y qué conserva Oxidized.
 
 Los accesos a dispositivos reales, las pruebas de restauración y las modificaciones de configuraciones requieren coordinación y autorización de la OTI. Para el desarrollo inicial se pueden usar datos de demostración identificados como tales.

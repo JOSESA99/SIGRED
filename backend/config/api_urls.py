@@ -1,5 +1,13 @@
 from django.urls import path
 
+from accounts.api_views import (
+    role_list_create,
+    role_update,
+    permission_list,
+    user_list_create,
+    user_update,
+)
+
 from .api_views import (
     csrf,
     current_user,
@@ -18,6 +26,11 @@ from .api_views import (
 
 urlpatterns = [
     path("csrf/", csrf),
+    path("accounts/users/", user_list_create),
+    path("accounts/users/<int:user_id>/", user_update),
+    path("accounts/roles/", role_list_create),
+    path("accounts/roles/<int:role_id>/", role_update),
+    path("accounts/permissions/", permission_list),
     path("auth/login/", login_view),
     path("auth/logout/", logout_view),
     path("auth/me/", current_user),

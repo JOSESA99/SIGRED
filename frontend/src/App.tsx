@@ -2,15 +2,27 @@ import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import {
   Boxes,
+  Ban,
+  ChevronDown,
   ChevronRight,
+  Eye,
   History,
   LayoutDashboard,
   LogOut,
+  Moon,
   Network,
+  Pencil,
   Plus,
   Search,
-  Settings,
+  Shield,
+  Trash2,
+  Sun,
+  Users,
 } from 'lucide-react'
+import { apiErrorMessage } from './apiErrors'
+import sigredLogo from './assets/logo-sigred.png'
+import { matchesDeviceStatusFilter } from './inventoryFilters'
+import { togglePermissionSelection } from './rolePermissionSelection'
 import './App.css'
 
 type User = {
@@ -28,7 +40,47 @@ type User = {
   can_view_backups: boolean
   can_view_runs: boolean
   can_execute_backups: boolean
+  can_view_users: boolean
+  can_add_users: boolean
+  can_change_users: boolean
+  can_view_roles: boolean
+  can_add_roles: boolean
+  can_change_roles: boolean
+  can_delete_roles: boolean
+  can_manage_direct_permissions: boolean
   oxidized_enabled: boolean
+}
+
+type Theme = 'light' | 'dark'
+
+type ManagedUser = {
+  id: number
+  username: string
+  first_name: string
+  last_name: string
+  email: string
+  is_active: boolean
+  is_staff: boolean
+  is_superuser: boolean
+  last_login: string | null
+  groups: { id: number; name: string }[]
+  direct_permission_ids: number[]
+}
+
+type ManagedRole = {
+  id: number
+  name: string
+  member_count: number
+  is_protected: boolean
+  permission_ids: number[]
+}
+
+type ManagedPermission = {
+  id: number
+  name: string
+  codename: string
+  app_label: string
+  model: string
 }
 
 type InventoryDevice = {
@@ -55,7 +107,7 @@ type InventoryDevice = {
 
 type Choice = { value: string; label: string }
 type NamedOption = { id: number; name: string }
-type CatalogKind = 'superior_units' | 'units' | 'locations' | 'vendors' | 'models'
+type CatalogKind = 'units' | 'locations' | 'vendors' | 'models'
 type InventoryView = 'devices' | CatalogKind
 type CatalogPayload = Record<string, string | boolean | number | null>
 type CatalogRecord = {
@@ -63,10 +115,8 @@ type CatalogRecord = {
   name: string
   is_active: boolean
   code?: string | null
-  city?: string
   unit_type?: string
   unit?: number
-  superior_unit?: number | null
   location_type?: string
   parent?: number | null
   description?: string
@@ -76,12 +126,11 @@ type CatalogRecord = {
   device_type?: string
   notes?: string
 }
-type SuperiorUnitOption = NamedOption & { city: string; description: string }
 type UnitOption = NamedOption & {
   code: string | null
   unit_type: string
-  superior_unit_id: number | null
-  superior_unit__name: string | null
+  parent_id: number | null
+  parent__name: string | null
 }
 type LocationOption = NamedOption & {
   unit_id: number
@@ -99,7 +148,6 @@ type ModelOption = NamedOption & {
   device_type: string
 }
 type DeviceOptions = {
-  superior_units?: SuperiorUnitOption[]
   units: UnitOption[]
   locations: LocationOption[]
   vendors: VendorOption[]
@@ -112,15 +160,13 @@ type DeviceOptions = {
 }
 
 const inventoryViews: { id: InventoryView; label: string; description: string }[] = [
-  { id: 'superior_units', label: 'Unidades superiores', description: 'Sedes o campus donde se organizan las facultades y oficinas.' },
   { id: 'units', label: 'Unidades institucionales', description: 'Facultades, oficinas y otras unidades de la universidad.' },
   { id: 'locations', label: 'Ubicaciones', description: 'Edificios, ambientes y espacios donde se ubican los dispositivos.' },
-  { id: 'devices', label: 'Dispositivos', description: 'Equipos registrados para respaldos y monitoreo.' },
   { id: 'vendors', label: 'Fabricantes', description: 'Fabricantes disponibles para los modelos de dispositivos.' },
   { id: 'models', label: 'Modelos', description: 'Modelos y tipos de equipos registrados por fabricante.' },
+  { id: 'devices', label: 'Dispositivos', description: 'Equipos registrados para respaldos y monitoreo.' },
 ]
 const catalogAddLabels: Record<CatalogKind, string> = {
-  superior_units: 'unidad superior',
   units: 'unidad',
   locations: 'ubicación',
   vendors: 'fabricante',
@@ -187,6 +233,24 @@ const statusLabels: Record<string, string> = {
   partial: 'Parcial',
   failed: 'Fallida',
   canceled: 'Cancelada',
+  manual: 'Manual',
+  scheduled: 'Programada',
+  retry: 'Reintento',
+  external: 'Externa',
+}
+const deviceTypeLabels: Record<string, string> = {
+  switch: 'Switch',
+  router: 'Router',
+  firewall: 'Firewall',
+  access_point: 'Punto de acceso',
+  network_server: 'Servidor de red',
+  other: 'Otro',
+}
+const criticalityLabels: Record<string, string> = {
+  low: 'Baja',
+  medium: 'Media',
+  high: 'Alta',
+  critical: 'Crítica',
 }
 
 class ApiError extends Error {
@@ -197,11 +261,6 @@ class ApiError extends Error {
     this.status = status
   }
 }
-
-class UnsupportedCatalogApiError extends Error {}
-
-const superiorUnitsApiUpgradeMessage =
-  'La API conectada todavía no reconoce “Unidades superiores”. Actualiza el backend de SIGRED y aplica la migración inventory.0002_superior_unit_catalog; hasta entonces no se pueden consultar ni guardar sedes.'
 
 function csrfToken() {
   const match = document.cookie.match(/(?:^|; )csrftoken=([^;]*)/)
@@ -220,29 +279,22 @@ async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
     headers,
     credentials: 'include',
   })
-  const data = await response.json().catch(() => ({}))
+  const contentType = response.headers.get('content-type') || ''
+  const data = await response.json().catch(() => undefined)
   if (!response.ok) {
-    const fieldErrors = Object.entries(data)
-      .filter(([key]) => key !== 'detail')
-      .flatMap(([field, messages]) =>
-        (Array.isArray(messages) ? messages : [messages]).map((message) => `${field}: ${message}`),
-      )
-      .join(' ')
-    throw new ApiError(data.detail || fieldErrors || 'No se pudo completar la operación.', response.status)
+    throw new ApiError(apiErrorMessage(data, response.status, path), response.status)
+  }
+  if (response.status === 204) return undefined as T
+  if (!contentType.toLowerCase().includes('application/json') || data === undefined) {
+    throw new ApiError(
+      `El backend devolvió una respuesta no JSON al consultar ${path} (HTTP ${response.status}). Verifica la ruta de la API de SIGRED.`,
+      response.status,
+    )
   }
   return data as T
 }
 
 function catalogRecordsFromOptions(kind: CatalogKind, options: DeviceOptions): CatalogRecord[] {
-  if (kind === 'superior_units') {
-    return (options.superior_units ?? []).map((unit) => ({
-      id: unit.id,
-      name: unit.name,
-      is_active: true,
-      city: unit.city,
-      description: unit.description,
-    }))
-  }
   if (kind === 'units') {
     return options.units.map((unit) => ({
       id: unit.id,
@@ -250,7 +302,7 @@ function catalogRecordsFromOptions(kind: CatalogKind, options: DeviceOptions): C
       is_active: true,
       code: unit.code,
       unit_type: unit.unit_type,
-      superior_unit: unit.superior_unit_id,
+      parent: unit.parent_id,
     }))
   }
   if (kind === 'locations') {
@@ -287,13 +339,6 @@ async function loadCatalogRecords(kind: CatalogKind, options?: DeviceOptions) {
     const result = await api<{ catalogs: CatalogRecord[] }>(`/api/inventory/catalogs/${kind}/`)
     return { records: result.catalogs, usingLegacyApi: false }
   } catch (error) {
-    if (
-      kind === 'superior_units'
-      && error instanceof ApiError
-      && (error.status === 405 || (error.status === 404 && error.message === 'Tipo de catálogo no reconocido.'))
-    ) {
-      throw new UnsupportedCatalogApiError(superiorUnitsApiUpgradeMessage)
-    }
     if (!(error instanceof ApiError) || error.status !== 405) throw error
     const catalogOptions = options ?? await api<DeviceOptions>('/api/inventory/options/')
     return {
@@ -369,11 +414,27 @@ function Login({ onLogin, initialError }: { onLogin: (user: User) => void; initi
   )
 }
 
-function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
-  const [section, setSection] = useState<'overview' | 'inventory' | 'backups'>('overview')
+function AppShell({ user, theme, onToggleTheme, onLogout }: {
+  user: User
+  theme: 'light' | 'dark'
+  onToggleTheme: () => void
+  onLogout: () => void
+}) {
+  const [section, setSection] = useState<'overview' | 'inventory' | 'backups' | 'administration'>('overview')
   const [inventoryView, setInventoryView] = useState<InventoryView>('devices')
+  const [adminView, setAdminView] = useState<'users' | 'roles'>(user.can_view_users ? 'users' : 'roles')
+  const [inventoryMenuOpen, setInventoryMenuOpen] = useState(false)
+  const [securityMenuOpen, setSecurityMenuOpen] = useState(false)
   const [search, setSearch] = useState('')
   const [devices, setDevices] = useState<InventoryDevice[]>([])
+  const [deviceFilters, setDeviceFilters] = useState({
+    status: 'not_retired',
+    type: '',
+    criticality: '',
+    unit: '',
+    vendor: '',
+    demo: '',
+  })
   const [policies, setPolicies] = useState<Policy[]>([])
   const [runs, setRuns] = useState<BackupRun[]>([])
   const [totals, setTotals] = useState({ total: 0, active: 0, demo: 0 })
@@ -382,9 +443,9 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
   const [deviceOptions, setDeviceOptions] = useState<DeviceOptions | null>(null)
   const [catalogRecords, setCatalogRecords] = useState<CatalogRecord[]>([])
   const [loadingCatalog, setLoadingCatalog] = useState(false)
-  const [unsupportedCatalog, setUnsupportedCatalog] = useState<CatalogKind | null>(null)
   const [showDeviceForm, setShowDeviceForm] = useState(false)
   const [editingDevice, setEditingDevice] = useState<InventoryDevice | null>(null)
+  const [selectedDevice, setSelectedDevice] = useState<InventoryDevice | null>(null)
   const [catalogForm, setCatalogForm] = useState<{ kind: CatalogKind; record?: CatalogRecord } | null>(null)
   const [savingDevice, setSavingDevice] = useState(false)
   const [error, setError] = useState('')
@@ -444,7 +505,6 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
     loadCatalogRecords(inventoryView)
       .then(({ records, usingLegacyApi }) => {
         if (!cancelled) {
-          setUnsupportedCatalog((current) => current === inventoryView ? null : current)
           setCatalogRecords(records)
           if (usingLegacyApi) {
             setError('La VM tiene una API anterior: se muestran solo registros activos. Actualiza el backend para ver y reactivar registros inactivos.')
@@ -452,10 +512,7 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
         }
       })
       .catch((err) => {
-        if (!cancelled) {
-          if (err instanceof UnsupportedCatalogApiError) setUnsupportedCatalog(inventoryView)
-          setError(err instanceof Error ? err.message : 'No se pudo cargar el catálogo.')
-        }
+        if (!cancelled) setError(err instanceof Error ? err.message : 'No se pudo cargar el catálogo.')
       })
       .finally(() => {
         if (!cancelled) setLoadingCatalog(false)
@@ -464,9 +521,17 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
   }, [section, inventoryView, user.can_view_inventory])
 
   const visibleDevices = devices.filter((device) =>
-    `${device.name} ${device.hostname} ${device.management_ip ?? ''}`
+    `${device.name} ${device.hostname} ${device.management_ip ?? ''} ${device.serial_number} ${device.asset_code}`
       .toLowerCase()
-      .includes(search.toLowerCase()),
+      .includes(search.toLowerCase())
+    && matchesDeviceStatusFilter(device.status, deviceFilters.status)
+    && (section !== 'inventory' || (
+        (!deviceFilters.type || device.device_type === deviceFilters.type)
+      && (!deviceFilters.criticality || device.criticality === deviceFilters.criticality)
+      && (!deviceFilters.unit || String(device.unit_id) === deviceFilters.unit)
+      && (!deviceFilters.vendor || String(device.vendor_id ?? '') === deviceFilters.vendor)
+      && (!deviceFilters.demo || String(device.is_demo) === deviceFilters.demo)
+    )),
   )
 
   async function logout() {
@@ -505,6 +570,18 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
     }
   }
 
+  function openDeviceDetails(device: InventoryDevice) {
+    setSelectedDevice(device)
+  }
+
+  function openFailedDevice(deviceId: number) {
+    const device = devices.find((item) => item.id === deviceId)
+    if (!device) return
+    setSection('inventory')
+    setInventoryView('devices')
+    setSelectedDevice(device)
+  }
+
   async function openCatalogForm(kind: CatalogKind, record?: CatalogRecord) {
     setError('')
     try {
@@ -533,16 +610,31 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
       }
       setCatalogForm(null)
     } catch (err) {
-      if (err instanceof ApiError
-        && kind === 'superior_units'
-        && err.status === 404
-        && err.message === 'Tipo de catálogo no reconocido.') {
-        setUnsupportedCatalog(kind)
-        setCatalogForm(null)
-        setError(superiorUnitsApiUpgradeMessage)
-        return
-      }
       setError(err instanceof Error ? err.message : 'No se pudo guardar el catálogo.')
+    } finally {
+      setSavingDevice(false)
+    }
+  }
+
+  async function deactivateCatalog(kind: CatalogKind, record: CatalogRecord) {
+    if (!window.confirm(`¿Desactivar "${record.name}"? El registro se conservará y podrás consultarlo con el filtro de inactivos.`)) return
+    await saveCatalog(kind, { is_active: false }, record.id)
+  }
+
+  async function deactivateDevice(device: InventoryDevice) {
+    if (device.status === 'retired') return
+    if (!window.confirm(`¿Desactivar "${device.name}"? Su estado operativo cambiará a "Retirado". El registro y su historial se conservarán.`)) return
+    setSavingDevice(true)
+    setError('')
+    try {
+      await api(`/api/inventory/devices/${device.id}/`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: 'retired' }),
+      })
+      setDevices((current) => current.map((item) => item.id === device.id ? { ...item, status: 'retired' } : item))
+      if (device.status === 'active') setTotals((current) => ({ ...current, active: Math.max(0, current.active - 1) }))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo desactivar el dispositivo.')
     } finally {
       setSavingDevice(false)
     }
@@ -586,27 +678,99 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
     }
   }
 
+  function openInventoryView(view: InventoryView) {
+    if (section !== 'inventory' || view !== inventoryView) setLoadingCatalog(view !== 'devices')
+    setInventoryView(view)
+    setInventoryMenuOpen(true)
+    setSection('inventory')
+  }
+
+  function openAdministrationView(view: 'users' | 'roles') {
+    setAdminView(view)
+    setSecurityMenuOpen(true)
+    setSection('administration')
+  }
+
   const currentInventoryView = inventoryViews.find((view) => view.id === inventoryView) ?? inventoryViews[0]
 
   return (
     <div className="app-shell">
       <aside className="sidebar">
-        <div className="brand"><div className="brand-mark small"><Network size={20} /></div><div><strong>SIGRED</strong><span>OTI UNSM</span></div></div>
-        <nav>
+        <div className="brand">
+          <img className="brand-logo" src={sigredLogo} alt="" />
+          <div className="brand-copy"><strong>SIGRED</strong><span>OTI · UNSM</span></div>
+        </div>
+        <nav className="sidebar-nav" aria-label="Navegación principal">
           <button className={section === 'overview' ? 'active' : ''} onClick={() => setSection('overview')}><LayoutDashboard size={19} />Resumen</button>
-          <button className={section === 'inventory' ? 'active' : ''} onClick={() => { if (section !== 'inventory' && inventoryView !== 'devices') setLoadingCatalog(true); setSection('inventory') }} disabled={!user.can_view_inventory}><Boxes size={19} />Inventario</button>
+          {user.can_view_inventory && <div className="sidebar-menu-group">
+            <button
+              className={`sidebar-group-toggle ${section === 'inventory' ? 'active' : ''}`}
+              type="button"
+              aria-expanded={inventoryMenuOpen}
+              aria-controls="inventory-submenu"
+              onClick={() => {
+                setInventoryMenuOpen((open) => !open)
+                if (section !== 'inventory' && inventoryView !== 'devices') setLoadingCatalog(true)
+                setSection('inventory')
+              }}
+            ><Boxes size={19} /><span>Inventario</span>{inventoryMenuOpen ? <ChevronDown className="group-chevron" size={16} /> : <ChevronRight className="group-chevron" size={16} />}</button>
+            <div className="sidebar-subnav" id="inventory-submenu" hidden={!inventoryMenuOpen}>
+              {inventoryViews.map((view) => <button
+                key={view.id}
+                className={section === 'inventory' && inventoryView === view.id ? 'active' : ''}
+                type="button"
+                aria-current={section === 'inventory' && inventoryView === view.id ? 'page' : undefined}
+                onClick={() => openInventoryView(view.id)}
+              >{view.label}</button>)}
+            </div>
+          </div>}
           <button className={section === 'backups' ? 'active' : ''} onClick={() => setSection('backups')} disabled={!user.can_view_backups}><History size={19} />Respaldos</button>
+          {(user.can_view_users || user.can_view_roles) && <div className="sidebar-menu-group">
+            <button
+              className={`sidebar-group-toggle ${section === 'administration' ? 'active' : ''}`}
+              type="button"
+              aria-expanded={securityMenuOpen}
+              aria-controls="security-submenu"
+              onClick={() => {
+                setSecurityMenuOpen((open) => !open)
+                setSection('administration')
+              }}
+            ><Shield size={19} /><span>Seguridad</span>{securityMenuOpen ? <ChevronDown className="group-chevron" size={16} /> : <ChevronRight className="group-chevron" size={16} />}</button>
+            <div className="sidebar-subnav" id="security-submenu" hidden={!securityMenuOpen}>
+              {user.can_view_users && <button
+                className={section === 'administration' && adminView === 'users' ? 'active' : ''}
+                type="button"
+                aria-current={section === 'administration' && adminView === 'users' ? 'page' : undefined}
+                onClick={() => openAdministrationView('users')}
+              ><Users size={15} />Usuarios</button>}
+              {user.can_view_roles && <button
+                className={section === 'administration' && adminView === 'roles' ? 'active' : ''}
+                type="button"
+                aria-current={section === 'administration' && adminView === 'roles' ? 'page' : undefined}
+                onClick={() => openAdministrationView('roles')}
+              ><Shield size={15} />Roles</button>}
+            </div>
+          </div>}
         </nav>
         <div className="sidebar-footer">
-          <button disabled><Settings size={19} />Configuración</button>
           <button onClick={logout}><LogOut size={19} />Cerrar sesión</button>
         </div>
       </aside>
 
       <main className="main-area">
         <header className="topbar">
-          <div className="search-box"><Search size={18} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder={section === 'inventory' ? `Buscar ${currentInventoryView.label.toLowerCase()}...` : 'Buscar dispositivo...'} /></div>
-          <div className="user-chip"><div className="avatar">{(user.first_name || user.username).charAt(0).toUpperCase()}</div><div><strong>{user.first_name || user.username}</strong><span>{user.is_superuser ? 'Administrador' : 'Usuario'}</span></div></div>
+          <div className="search-box"><Search size={18} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder={section === 'inventory' ? `Buscar ${currentInventoryView.label.toLowerCase()}...` : section === 'administration' ? 'Buscar en Seguridad...' : 'Buscar dispositivo...'} /></div>
+          <div className="header-actions">
+            <button
+              className="theme-toggle"
+              type="button"
+              onClick={onToggleTheme}
+              aria-label={theme === 'dark' ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
+              title={theme === 'dark' ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
+              aria-pressed={theme === 'dark'}
+            >{theme === 'dark' ? <Sun size={19} aria-hidden="true" /> : <Moon size={19} aria-hidden="true" />}</button>
+            <div className="user-chip"><div className="avatar">{(user.first_name || user.username).charAt(0).toUpperCase()}</div><div><strong>{user.first_name || user.username}</strong><span>{user.is_superuser ? 'Administrador' : 'Usuario'}</span></div></div>
+          </div>
         </header>
 
         <div className="content">
@@ -615,14 +779,15 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
             <>
               {section === 'overview' && (
                 <>
-                  <div className="page-heading"><div><p className="eyebrow">Panel general</p><h1>Resumen de infraestructura</h1></div><span className="environment">Entorno de pruebas</span></div>
+                  <div className="page-heading"><div><p className="eyebrow">Panel general</p><h1>Resumen de infraestructura</h1></div><span className="environment">{totals.demo > 0 ? 'Datos DEMO' : 'SIGRED'}</span></div>
                   <section className="stats-grid">
-                    <article><span>Dispositivos</span><strong>{totals.total}</strong><small>{totals.active} activos</small></article>
-                    <article><span>Políticas</span><strong>{policies.length}</strong><small>{policies.filter((policy) => policy.is_active).length} activas</small></article>
-                    <article><span>Ejecuciones</span><strong>{policies.reduce((sum, policy) => sum + policy.run_count, 0)}</strong><small>historial registrado</small></article>
-                    <article><span>Datos demo</span><strong>{totals.demo}</strong><small>marcados como demostración</small></article>
+                    <article><div className="stat-card-top"><span>Dispositivos</span><div className="stat-icon blue"><Boxes size={20} aria-hidden="true" /></div></div><strong>{totals.total}</strong><small>{totals.active} activos</small></article>
+                    <article><div className="stat-card-top"><span>Políticas</span><div className="stat-icon green"><Shield size={20} aria-hidden="true" /></div></div><strong>{policies.length}</strong><small>{policies.filter((policy) => policy.is_active).length} activas</small></article>
+                    <article><div className="stat-card-top"><span>Ejecuciones</span><div className="stat-icon amber"><History size={20} aria-hidden="true" /></div></div><strong>{policies.reduce((sum, policy) => sum + policy.run_count, 0)}</strong><small>historial registrado</small></article>
+                    <article><div className="stat-card-top"><span>Datos demo</span><div className="stat-icon purple"><Network size={20} aria-hidden="true" /></div></div><strong>{totals.demo}</strong><small>marcados como demostración</small></article>
                   </section>
-                  {user.can_view_inventory && <section className="panel"><div className="panel-heading"><div><p className="eyebrow">Inventario</p><h2>Dispositivos recientes</h2></div><button onClick={() => { if (inventoryView !== 'devices') setLoadingCatalog(true); setSection('inventory') }}>Ver todos <ChevronRight size={16} /></button></div><DeviceTable devices={visibleDevices.slice(0, 6)} canEdit={user.can_change_devices} onEdit={openDeviceForm} /></section>}
+                  {user.can_view_inventory && <section className="panel"><div className="panel-heading"><div><p className="eyebrow">Inventario</p><h2>Dispositivos recientes</h2></div><button onClick={() => openInventoryView('devices')}>Ver todos <ChevronRight size={16} /></button></div><DeviceTable devices={visibleDevices.slice(0, 6)} canEdit={user.can_change_devices} saving={savingDevice} onEdit={openDeviceForm} onView={openDeviceDetails} onDeactivate={deactivateDevice} /></section>}
+                  {user.can_view_runs && <RecentRuns runs={runs.slice(0, 5)} canViewDevices={user.can_view_inventory} onViewFailedDevice={openFailedDevice} onShowAll={() => setSection('backups')} />}
                 </>
               )}
               {section === 'inventory' && <section className="panel full-panel inventory-panel">
@@ -632,10 +797,7 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
                     type="button"
                     aria-current={inventoryView === view.id ? 'page' : undefined}
                     className={inventoryView === view.id ? 'active' : ''}
-                    onClick={() => {
-                      if (view.id !== inventoryView) setLoadingCatalog(view.id !== 'devices')
-                      setInventoryView(view.id)
-                    }}
+                    onClick={() => openInventoryView(view.id)}
                   >{view.label}</button>)}
                 </nav>
                 <div className="panel-heading inventory-heading">
@@ -646,20 +808,50 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
                   </div>
                   {inventoryView === 'devices'
                     ? user.can_add_devices && <button className="add-device-button" onClick={() => openDeviceForm()}><Plus size={17} />Agregar dispositivo</button>
-                    : canAddCatalog(user, inventoryView) && unsupportedCatalog !== inventoryView && <button className="add-device-button" onClick={() => openCatalogForm(inventoryView)}><Plus size={17} />Agregar {catalogAddLabels[inventoryView]}</button>}
+                    : canAddCatalog(user, inventoryView) && <button className="add-device-button" onClick={() => openCatalogForm(inventoryView)}><Plus size={17} />Agregar {catalogAddLabels[inventoryView]}</button>}
                 </div>
                 {inventoryView === 'devices'
-                  ? <DeviceTable devices={visibleDevices} canEdit={user.can_change_devices} onEdit={openDeviceForm} />
+                  ? <>
+                    <div className="filter-bar" aria-label="Filtros de dispositivos">
+                      <select aria-label="Filtrar por estado" value={deviceFilters.status} onChange={(event) => setDeviceFilters((current) => ({ ...current, status: event.target.value }))}>
+                        <option value="not_retired">Activos (no retirados)</option><option value="retired">Inactivos (retirados)</option><option value="">Todos los estados</option>
+                        <optgroup label="Estado operativo">{(deviceOptions?.statuses ?? Object.entries(statusLabels).slice(0, 5).map(([value, label]) => ({ value, label }))).filter((choice) => choice.value !== 'retired').map((choice) => <option value={choice.value} key={choice.value}>{choice.label}</option>)}</optgroup>
+                      </select>
+                      <select aria-label="Filtrar por tipo" value={deviceFilters.type} onChange={(event) => setDeviceFilters((current) => ({ ...current, type: event.target.value }))}>
+                        <option value="">Todos los tipos</option>
+                        {deviceOptions?.device_types.map((choice) => <option value={choice.value} key={choice.value}>{choice.label}</option>)}
+                      </select>
+                      <select aria-label="Filtrar por criticidad" value={deviceFilters.criticality} onChange={(event) => setDeviceFilters((current) => ({ ...current, criticality: event.target.value }))}>
+                        <option value="">Todas las criticidades</option>
+                        {deviceOptions?.criticalities.map((choice) => <option value={choice.value} key={choice.value}>{choice.label}</option>)}
+                      </select>
+                      <select aria-label="Filtrar por unidad" value={deviceFilters.unit} onChange={(event) => setDeviceFilters((current) => ({ ...current, unit: event.target.value }))}>
+                        <option value="">Todas las unidades</option>
+                        {[...new Map(devices.map((device) => [device.unit_id, device.unit__name])).entries()].map(([id, name]) => <option value={id} key={id}>{name}</option>)}
+                      </select>
+                      <select aria-label="Filtrar por fabricante" value={deviceFilters.vendor} onChange={(event) => setDeviceFilters((current) => ({ ...current, vendor: event.target.value }))}>
+                        <option value="">Todos los fabricantes</option>
+                        {[...new Map(devices.filter((device) => device.vendor_id !== null).map((device) => [device.vendor_id, device.vendor__name || 'Sin fabricante']))].map(([id, name]) => <option value={id ?? ''} key={id}>{name}</option>)}
+                      </select>
+                      <select aria-label="Filtrar datos de demostración" value={deviceFilters.demo} onChange={(event) => setDeviceFilters((current) => ({ ...current, demo: event.target.value }))}>
+                        <option value="">Todos los registros</option><option value="false">Inventariados</option><option value="true">Demostración</option>
+                      </select>
+                    </div>
+                    <DeviceTable devices={visibleDevices} canEdit={user.can_change_devices} saving={savingDevice} onEdit={openDeviceForm} onView={openDeviceDetails} onDeactivate={deactivateDevice} />
+                  </>
                   : loadingCatalog
                     ? <div className="loading">Cargando catálogo...</div>
                     : deviceOptions
                       ? <CatalogTable
+                        key={inventoryView}
                         kind={inventoryView}
                         records={catalogRecords}
                         options={deviceOptions}
                         search={search}
-                        canEdit={canEditCatalog(user, inventoryView) && unsupportedCatalog !== inventoryView}
+                        canEdit={canEditCatalog(user, inventoryView)}
+                        saving={savingDevice}
                         onEdit={(record) => openCatalogForm(inventoryView, record)}
+                        onDeactivate={(record) => void deactivateCatalog(inventoryView, record)}
                       />
                       : <div className="loading">Cargando catálogo...</div>}
               </section>}
@@ -670,12 +862,116 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
                 <div className="policy-grid">{policies.map((policy) => <article className="policy-card" key={policy.id}><div className="policy-title"><h3>{policy.name}</h3><span className={policy.is_active ? 'status success' : 'status'}>{policy.is_active ? 'Activa' : 'Inactiva'}</span></div><p>{policy.description || 'Sin descripción'}</p><div className="policy-meta"><span>{policy.assignment_count} dispositivos</span><span>{policy.run_count} ejecuciones</span></div><button className="queue-button" onClick={() => triggerPolicy(policy.id)} disabled={!user.can_execute_backups || !user.oxidized_enabled || !policy.is_active || busyPolicy !== null}>{busyPolicy === policy.id ? 'Enviando...' : user.can_execute_backups ? 'Solicitar captura' : 'Sin permiso de ejecución'}</button></article>)}</div>
                 <div className="run-history"><div className="panel-heading"><div><p className="eyebrow">Actividad reciente</p><h2>Historial de ejecuciones</h2></div></div>{runs.length ? <div className="run-list">{runs.map((run) => <article className="run-row" key={run.id}><div><strong>{run.policy_name}</strong><span>#{run.id} · {new Date(run.created_at).toLocaleString('es-PE')}</span><small>{run.summary}</small>{run.attempts.map((attempt) => <small key={attempt.id}>{attempt.device_name}: {statusLabels[attempt.status] || attempt.status}{attempt.error_message ? ` - ${attempt.error_message}` : ''}</small>)}</div><span className={`status ${run.status === 'success' ? 'success' : ''}`}>{statusLabels[run.status] || run.status}</span></article>)}</div> : <div className="empty-state"><History size={28} /><p>Aún no hay ejecuciones registradas.</p></div>}</div>
               </section>}
+              {section === 'administration' && <AdministrationPanel key={adminView} user={user} search={search} view={adminView} />}
             </>
           )}
         </div>
       </main>
       {showDeviceForm && deviceOptions && <DeviceForm device={editingDevice ?? undefined} options={deviceOptions} saving={savingDevice} onCancel={() => { setShowDeviceForm(false); setEditingDevice(null) }} onSubmit={createDevice} />}
       {catalogForm && deviceOptions && <CatalogForm key={`${catalogForm.kind}-${catalogForm.record?.id ?? 'new'}`} kind={catalogForm.kind} record={catalogForm.record} options={deviceOptions} saving={savingDevice} onCancel={() => setCatalogForm(null)} onSubmit={(values, id) => saveCatalog(catalogForm.kind, values, id)} />}
+      {selectedDevice && <DeviceDetails
+        device={selectedDevice}
+        runs={runs}
+        canViewRuns={user.can_view_runs}
+        canEdit={user.can_change_devices}
+        onClose={() => setSelectedDevice(null)}
+        onEdit={(device) => { setSelectedDevice(null); void openDeviceForm(device) }}
+      />}
+    </div>
+  )
+}
+
+function RecentRuns({ runs, canViewDevices, onViewFailedDevice, onShowAll }: {
+  runs: BackupRun[]
+  canViewDevices: boolean
+  onViewFailedDevice: (deviceId: number) => void
+  onShowAll: () => void
+}) {
+  return (
+    <section className="panel recent-runs">
+      <div className="panel-heading">
+        <div><p className="eyebrow">Respaldos</p><h2>Ejecuciones recientes</h2></div>
+        <button type="button" onClick={onShowAll}>Ver historial <ChevronRight size={16} /></button>
+      </div>
+      {runs.length
+        ? <div className="run-list">{runs.map((run) => (
+          <article className="run-row" key={run.id}>
+            <div>
+              <strong>{run.policy_name}</strong>
+              <span>{statusLabels[run.trigger_type] || run.trigger_type} · {new Date(run.created_at).toLocaleString('es-PE')}</span>
+              <small>{run.summary || 'Sin resumen disponible'}</small>
+              {run.attempts.filter((attempt) => attempt.status === 'failed').map((attempt) => (
+                <div className="failed-device" key={attempt.id}>
+                  <small>{attempt.device_name}: {statusLabels[attempt.status]}{attempt.error_message ? ` — ${attempt.error_message}` : ''}</small>
+                  {canViewDevices && <button type="button" onClick={() => onViewFailedDevice(attempt.device_id)}>Ver dispositivo</button>}
+                </div>
+              ))}
+            </div>
+            <span className={`status ${run.status === 'success' ? 'success' : run.status === 'failed' ? 'danger' : ''}`}>{statusLabels[run.status] || run.status}</span>
+          </article>
+        ))}</div>
+        : <div className="empty-state"><History size={28} /><p>Aún no hay ejecuciones registradas.</p></div>}
+    </section>
+  )
+}
+
+function DeviceDetails({ device, runs, canViewRuns, canEdit, onClose, onEdit }: {
+  device: InventoryDevice
+  runs: BackupRun[]
+  canViewRuns: boolean
+  canEdit: boolean
+  onClose: () => void
+  onEdit: (device: InventoryDevice) => void
+}) {
+  const attempts = runs.flatMap((run) =>
+    run.attempts
+      .filter((attempt) => attempt.device_id === device.id)
+      .map((attempt) => ({ ...attempt, run })),
+  )
+
+  return (
+    <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
+      <section className="device-modal details-modal" role="dialog" aria-modal="true" aria-labelledby="device-details-title">
+        <div className="modal-heading">
+          <div><p className="eyebrow">Inventario / detalle del dispositivo</p><h2 id="device-details-title">{device.name}</h2></div>
+          <button className="icon-button" type="button" onClick={onClose} aria-label="Cerrar detalle">×</button>
+        </div>
+        {device.is_demo && <p className="demo-notice"><span className="status demo">DEMO</span> Registro de demostración; no representa un equipo real.</p>}
+        <dl className="device-details-grid">
+          <div><dt>Hostname</dt><dd>{device.hostname || 'Sin hostname'}</dd></div>
+          <div><dt>IP de administración</dt><dd>{device.management_ip || 'Sin asignar'}</dd></div>
+          <div><dt>Unidad</dt><dd>{device.unit__name}</dd></div>
+          <div><dt>Ubicación</dt><dd>{device.location__name || 'Sin ubicación'}</dd></div>
+          <div><dt>Fabricante / modelo</dt><dd>{[device.vendor__name, device.model__name].filter(Boolean).join(' / ') || 'Sin registrar'}</dd></div>
+          <div><dt>Tipo de dispositivo</dt><dd>{deviceTypeLabels[device.device_type] || device.device_type}</dd></div>
+          <div><dt>Estado / criticidad</dt><dd>{statusLabels[device.status] || device.status} · {criticalityLabels[device.criticality] || device.criticality}</dd></div>
+          <div><dt>Número de serie</dt><dd>{device.serial_number || 'Sin registrar'}</dd></div>
+          <div><dt>Código patrimonial</dt><dd>{device.asset_code || 'Sin registrar'}</dd></div>
+          {device.description && <div className="details-wide"><dt>Descripción</dt><dd>{device.description}</dd></div>}
+        </dl>
+        <section className="details-section">
+          <h3>Historial de respaldos</h3>
+          {!canViewRuns
+            ? <p className="unavailable-note">Tu rol no tiene permiso para consultar las ejecuciones de respaldo.</p>
+            : attempts.length
+              ? <div className="details-attempts">{attempts.map(({ run, ...attempt }) => (
+                <article className="details-attempt" key={attempt.id}>
+                  <div><strong>{run.policy_name}</strong><span>{new Date(run.created_at).toLocaleString('es-PE')}</span></div>
+                  <span className={`status ${attempt.status === 'success' ? 'success' : attempt.status === 'failed' ? 'danger' : ''}`}>{statusLabels[attempt.status] || attempt.status}</span>
+                  {attempt.error_message && <p>{attempt.error_message}</p>}
+                </article>
+              ))}</div>
+              : <p className="unavailable-note">No hay intentos de respaldo para este dispositivo en las últimas 20 ejecuciones visibles.</p>}
+        </section>
+        <section className="details-section">
+          <h3>Versiones y comparaciones</h3>
+          <p className="unavailable-note">La API actual no expone versiones de configuración ni comparaciones. No se muestran datos simulados.</p>
+        </section>
+        <div className="form-actions">
+          <button type="button" className="secondary-button" onClick={onClose}>Cerrar</button>
+          {canEdit && <button type="button" className="primary-button" onClick={() => onEdit(device)}>Editar dispositivo</button>}
+        </div>
+      </section>
     </div>
   )
 }
@@ -690,35 +986,52 @@ type CatalogRow = {
   record: CatalogRecord
 }
 
-function CatalogTable({ kind, records, options, search, canEdit, onEdit }: {
+const tablePageSize = 10
+
+function TablePagination({ page, pageCount, total, onChange }: {
+  page: number
+  pageCount: number
+  total: number
+  onChange: (page: number) => void
+}) {
+  if (pageCount <= 1) return null
+  const firstItem = (page - 1) * tablePageSize + 1
+  const lastItem = Math.min(page * tablePageSize, total)
+  return (
+    <nav className="table-pagination" aria-label="Paginación de resultados">
+      <span>Mostrando {firstItem}–{lastItem} de {total}</span>
+      <div>
+        <button type="button" onClick={() => onChange(page - 1)} disabled={page === 1}>Anterior</button>
+        <span>Página {page} de {pageCount}</span>
+        <button type="button" onClick={() => onChange(page + 1)} disabled={page === pageCount}>Siguiente</button>
+      </div>
+    </nav>
+  )
+}
+
+function CatalogTable({ kind, records, options, search, canEdit, saving, onEdit, onDeactivate }: {
   kind: CatalogKind
   records: CatalogRecord[]
   options: DeviceOptions
   search: string
   canEdit: boolean
+  saving: boolean
   onEdit: (record: CatalogRecord) => void
+  onDeactivate: (record: CatalogRecord) => void
 }) {
+  const [activeFilter, setActiveFilter] = useState('true')
+  const [typeFilter, setTypeFilter] = useState('')
+  const [relationFilter, setRelationFilter] = useState('')
+  const [page, setPage] = useState(1)
   const choiceLabel = (choices: Choice[], value: string | null | undefined) =>
     choices.find((choice) => choice.value === value)?.label || value || 'Sin clasificar'
   const rows: CatalogRow[] = records.map((record) => {
-    if (kind === 'superior_units') {
-      const unitCount = options.units.filter((unit) => unit.superior_unit_id === record.id).length
-      return {
-        id: record.id,
-        name: record.name,
-        type: 'Unidad superior',
-        parent: `${unitCount} ${unitCount === 1 ? 'unidad institucional' : 'unidades institucionales'}`,
-        details: [record.city, record.description].filter(Boolean).join(' · ') || 'Sin detalle',
-        isActive: record.is_active,
-        record,
-      }
-    }
     if (kind === 'units') {
       return {
         id: record.id,
         name: record.name,
         type: choiceLabel(options.unit_types, record.unit_type),
-        parent: options.superior_units?.find((unit) => unit.id === record.superior_unit)?.name || 'Sin unidad superior',
+        parent: options.units.find((unit) => unit.id === record.parent)?.name || 'Sin unidad superior',
         details: record.code || 'Sin código',
         isActive: record.is_active,
         record,
@@ -759,27 +1072,50 @@ function CatalogTable({ kind, records, options, search, canEdit, onEdit }: {
   const filteredRows = rows.filter((row) =>
     `${row.name} ${row.type} ${row.parent} ${row.details} ${row.isActive ? 'activo' : 'inactivo'}`
       .toLowerCase()
-      .includes(search.toLowerCase()),
+      .includes(search.toLowerCase())
+    && (!activeFilter || String(row.isActive) === activeFilter)
+    && (!typeFilter || row.type === typeFilter)
+    && (!relationFilter || row.parent === relationFilter),
   )
-
-  if (!filteredRows.length) {
-    return <div className="empty-state"><Boxes size={30} /><h3>No hay registros para mostrar</h3><p>Agrega un registro o cambia el término de búsqueda.</p></div>
-  }
+  const pageCount = Math.max(1, Math.ceil(filteredRows.length / tablePageSize))
+  const currentPage = Math.min(page, pageCount)
+  const pageRows = filteredRows.slice((currentPage - 1) * tablePageSize, currentPage * tablePageSize)
+  const types = [...new Set(rows.map((row) => row.type))].sort((a, b) => a.localeCompare(b))
+  const relations = [...new Set(rows.map((row) => row.parent))].sort((a, b) => a.localeCompare(b))
 
   return (
-    <div className="table-wrap catalog-table">
-      <table>
-        <thead><tr><th>Nombre</th><th>Tipo</th><th>Relación</th><th>Información</th><th>Estado</th>{canEdit && <th>Acciones</th>}</tr></thead>
-        <tbody>{filteredRows.map((row) => <tr key={row.id}>
-          <td><strong className="catalog-name">{row.name}</strong></td>
-          <td>{row.type}</td>
-          <td>{row.parent}</td>
-          <td>{row.details}</td>
-          <td><span className={`status ${row.isActive ? 'success' : ''}`}>{row.isActive ? 'Activo' : 'Inactivo'}</span></td>
-          {canEdit && <td><button className="secondary-button" type="button" onClick={() => onEdit(row.record)}>Editar</button></td>}
-        </tr>)}</tbody>
-      </table>
-    </div>
+    <>
+      <div className="filter-bar" aria-label="Filtros de catálogo">
+        <select aria-label="Filtrar por estado" value={activeFilter} onChange={(event) => setActiveFilter(event.target.value)}>
+          <option value="true">Activos</option><option value="false">Inactivos</option><option value="">Todos los estados</option>
+        </select>
+        <select aria-label="Filtrar por tipo" value={typeFilter} onChange={(event) => setTypeFilter(event.target.value)}>
+          <option value="">Todos los tipos</option>{types.map((type) => <option value={type} key={type}>{type}</option>)}
+        </select>
+        <select aria-label={kind === 'locations' ? 'Filtrar por unidad institucional' : kind === 'models' ? 'Filtrar por fabricante' : 'Filtrar por relación'} value={relationFilter} onChange={(event) => setRelationFilter(event.target.value)}>
+          <option value="">Todas las relaciones</option>{relations.map((relation) => <option value={relation} key={relation}>{relation}</option>)}
+        </select>
+      </div>
+      {filteredRows.length
+        ? <div className="table-wrap catalog-table">
+          <table>
+            <thead><tr><th>Nombre</th><th>Tipo</th><th>Relación</th><th>Información</th><th>Estado</th>{canEdit && <th>Acciones</th>}</tr></thead>
+            <tbody>{pageRows.map((row) => <tr key={row.id}>
+              <td><strong className="catalog-name">{row.name}</strong></td>
+              <td>{row.type}</td>
+              <td>{row.parent}</td>
+              <td>{row.details}</td>
+              <td><span className={`status ${row.isActive ? 'success' : ''}`}>{row.isActive ? 'Activo' : 'Inactivo'}</span></td>
+              {canEdit && <td className="action-cell">
+                <button className="table-action-button edit" type="button" onClick={() => onEdit(row.record)}><Pencil size={15} aria-hidden="true" /><span>Editar</span></button>
+                {row.isActive && <button className="table-action-button deactivate" type="button" onClick={() => onDeactivate(row.record)} disabled={saving}><Ban size={15} aria-hidden="true" /><span>Desactivar</span></button>}
+              </td>}
+            </tr>)}</tbody>
+          </table>
+        </div>
+        : <div className="empty-state"><Boxes size={30} /><h3>No hay registros para mostrar</h3><p>Agrega un registro o cambia la búsqueda o los filtros.</p></div>}
+      <TablePagination page={currentPage} pageCount={pageCount} total={filteredRows.length} onChange={setPage} />
+    </>
   )
 }
 
@@ -794,12 +1130,10 @@ function CatalogForm({ kind, record, options, saving, onCancel, onSubmit }: {
   const initialValues: Record<string, string> = {
     name: record?.name || '',
     code: record?.code || '',
-    city: record?.city || '',
     unit_type: record?.unit_type || 'other',
     unit: record?.unit ? String(record.unit) : '',
-    superior_unit: record?.superior_unit ? String(record.superior_unit) : '',
-    location_type: record?.location_type || 'building',
     parent: record?.parent ? String(record.parent) : '',
+    location_type: record?.location_type || 'building',
     description: record?.description || '',
     website: record?.website || '',
     vendor: record?.vendor ? String(record.vendor) : '',
@@ -810,12 +1144,10 @@ function CatalogForm({ kind, record, options, saving, onCancel, onSubmit }: {
   const initialIsActive = record?.is_active ?? true
   const [values, setValues] = useState<Record<string, string>>(initialValues)
   const [isActive, setIsActive] = useState(initialIsActive)
-  const superiorUnits = options.superior_units ?? []
   const locationTypeChoices = options.location_types.filter(
     (choice) => choice.value !== 'campus' || record?.location_type === 'campus',
   )
   const title: Record<CatalogKind, string> = {
-    superior_units: 'unidad superior',
     units: 'unidad institucional',
     locations: 'ubicación',
     vendors: 'fabricante',
@@ -829,8 +1161,7 @@ function CatalogForm({ kind, record, options, saving, onCancel, onSubmit }: {
   function submit(event: FormEvent) {
     event.preventDefault()
     const fields: Record<CatalogKind, string[]> = {
-      superior_units: ['name', 'city', 'description'],
-      units: ['name', 'code', 'unit_type', 'superior_unit'],
+      units: ['name', 'code', 'unit_type', 'parent'],
       locations: ['unit', 'name', 'location_type', 'parent', 'description'],
       vendors: ['name', 'website'],
       models: ['vendor', 'name', 'device_family', 'device_type', 'notes'],
@@ -840,7 +1171,7 @@ function CatalogForm({ kind, record, options, saving, onCancel, onSubmit }: {
     for (const field of fields[kind]) {
       const value = values[field] || ''
       if (record && value === initialValues[field]) continue
-      if (['unit', 'vendor', 'parent', 'superior_unit'].includes(field)) {
+      if (['unit', 'vendor', 'parent'].includes(field)) {
         payload[field] = value ? Number(value) : null
       } else {
         payload[field] = value
@@ -854,16 +1185,11 @@ function CatalogForm({ kind, record, options, saving, onCancel, onSubmit }: {
       <section className="device-modal catalog-modal" role="dialog" aria-modal="true" aria-labelledby="catalog-form-title">
         <div className="modal-heading"><div><p className="eyebrow">Administrar inventario</p><h2 id="catalog-form-title">{record ? 'Editar' : 'Registrar'} {title[kind]}</h2></div><button className="icon-button" onClick={onCancel} aria-label="Cerrar formulario">×</button></div>
         <form className="device-form" onSubmit={submit}>
-          {kind === 'superior_units' && <>
-            <label>Nombre *<input required maxLength={150} value={values.name || ''} onChange={(event) => update('name', event.target.value)} placeholder="Ciudad Universitaria" /></label>
-            <label>Ciudad<input maxLength={100} value={values.city || ''} onChange={(event) => update('city', event.target.value)} placeholder="Tarapoto" /></label>
-            <label className="wide-field">Descripción<textarea rows={3} value={values.description || ''} onChange={(event) => update('description', event.target.value)} /></label>
-          </>}
           {kind === 'units' && <>
             <label>Nombre *<input required maxLength={150} value={values.name || ''} onChange={(event) => update('name', event.target.value)} /></label>
             <label>Código institucional<input maxLength={50} value={values.code || ''} onChange={(event) => update('code', event.target.value)} /></label>
             <label>Tipo de unidad<select value={values.unit_type || 'other'} onChange={(event) => update('unit_type', event.target.value)}>{options.unit_types.map((choice) => <option value={choice.value} key={choice.value}>{choice.label}</option>)}</select></label>
-            <label>Unidad superior *<select required value={values.superior_unit || ''} onChange={(event) => update('superior_unit', event.target.value)}><option value="">Selecciona una sede o unidad superior</option>{record?.superior_unit && !superiorUnits.some((unit) => unit.id === record.superior_unit) && <option value={record.superior_unit}>Unidad superior #{record.superior_unit} (inactiva; se conserva)</option>}{superiorUnits.map((unit) => <option value={unit.id} key={unit.id}>{unit.name}{unit.city ? ` — ${unit.city}` : ''}</option>)}</select></label>
+            <label>Unidad superior<select value={values.parent || ''} onChange={(event) => update('parent', event.target.value)}><option value="">Sin unidad superior</option>{options.units.filter((unit) => unit.id !== record?.id).map((unit) => <option value={unit.id} key={unit.id}>{unit.name}</option>)}</select></label>
           </>}
           {kind === 'locations' && <>
             <label>Unidad institucional *<select required value={values.unit || ''} onChange={(event) => setValues((current) => ({ ...current, unit: event.target.value, parent: '' }))}><option value="">Selecciona una unidad institucional</option>{record?.unit && !options.units.some((unit) => unit.id === record.unit) && <option value={record.unit}>Unidad #{record.unit} (inactiva; se conserva)</option>}{options.units.map((unit) => <option value={unit.id} key={unit.id}>{unit.name}</option>)}</select></label>
@@ -883,11 +1209,10 @@ function CatalogForm({ kind, record, options, saving, onCancel, onSubmit }: {
             <label>Tipo de dispositivo<select value={values.device_type || 'other'} onChange={(event) => update('device_type', event.target.value)}>{options.device_types.map((choice) => <option value={choice.value} key={choice.value}>{choice.label}</option>)}</select></label>
             <label className="wide-field">Notas<textarea rows={3} value={values.notes || ''} onChange={(event) => update('notes', event.target.value)} /></label>
           </>}
-          {kind === 'units' && !superiorUnits.length && <p className="form-notice wide-field">Registra primero una unidad superior en el catálogo correspondiente.</p>}
           {kind === 'locations' && !options.units.length && <p className="form-notice wide-field">Registra primero una unidad institucional.</p>}
           {kind === 'models' && !options.vendors.length && <p className="form-notice wide-field">Registra primero un fabricante.</p>}
           <label className="demo-check"><input type="checkbox" checked={isActive} onChange={(event) => setIsActive(event.target.checked)} />Registro activo</label>
-          <div className="form-actions"><button type="button" className="secondary-button" onClick={onCancel}>Cancelar</button><button type="submit" className="primary-button" disabled={saving || (kind === 'units' && !superiorUnits.length) || (kind === 'locations' && !options.units.length) || (kind === 'models' && !options.vendors.length)}>{saving ? 'Guardando...' : 'Guardar'}</button></div>
+          <div className="form-actions"><button type="button" className="secondary-button" onClick={onCancel}>Cancelar</button><button type="submit" className="primary-button" disabled={saving || (kind === 'locations' && !options.units.length) || (kind === 'models' && !options.vendors.length)}>{saving ? 'Guardando...' : 'Guardar'}</button></div>
         </form>
       </section>
     </div>
@@ -959,20 +1284,471 @@ function DeviceForm({ device, options, saving, onCancel, onSubmit }: {
   )
 }
 
-function DeviceTable({ devices, canEdit, onEdit }: {
+function DeviceTable({ devices, canEdit, saving, onEdit, onView, onDeactivate }: {
   devices: InventoryDevice[]
   canEdit: boolean
+  saving: boolean
   onEdit: (device: InventoryDevice) => void
+  onView: (device: InventoryDevice) => void
+  onDeactivate: (device: InventoryDevice) => void
 }) {
+  const [page, setPage] = useState(1)
+  const pageCount = Math.max(1, Math.ceil(devices.length / tablePageSize))
+  const currentPage = Math.min(page, pageCount)
+  const pageDevices = devices.slice((currentPage - 1) * tablePageSize, currentPage * tablePageSize)
   if (!devices.length) return <div className="empty-state"><Boxes size={30} /><h3>No se encontraron dispositivos</h3><p>Verifica el inventario o cambia el término de búsqueda.</p></div>
   return (
-    <div className="table-wrap"><table><thead><tr><th>Dispositivo</th><th>Ubicación</th><th>Fabricante / modelo</th><th>Dirección</th><th>Estado</th><th>Tipo</th>{canEdit && <th>Acciones</th>}</tr></thead><tbody>{devices.map((device) => <tr key={device.id}><td><div className="device-name"><div className="device-icon"><Network size={17} /></div><div><strong>{device.name}</strong><span>{device.hostname || 'Sin hostname'}</span></div></div></td><td>{device.location__name || device.unit__name}</td><td><div className="table-entity"><strong>{device.vendor__name || 'Sin fabricante'}</strong><span>{device.model__name || 'Sin modelo'}</span></div></td><td><code>{device.management_ip || 'Sin asignar'}</code></td><td><span className={`status ${device.status === 'active' ? 'success' : ''}`}>{statusLabels[device.status] || device.status}</span></td><td>{device.is_demo ? 'Demostración' : 'Inventariado'}</td>{canEdit && <td><button className="secondary-button" type="button" onClick={() => onEdit(device)}>Editar</button></td>}</tr>)}</tbody></table></div>
+    <>
+      <div className="table-wrap"><table><thead><tr><th>Dispositivo</th><th>Ubicación</th><th>Fabricante / modelo</th><th>Dirección</th><th>Estado</th><th>Tipo</th><th>Acciones</th></tr></thead><tbody>{pageDevices.map((device) => <tr key={device.id}><td><div className="device-name"><div className="device-icon"><Network size={17} /></div><div><strong>{device.name}</strong><span>{device.hostname || 'Sin hostname'}</span>{device.is_demo && <span className="status demo">DEMO</span>}</div></div></td><td>{device.location__name || device.unit__name}</td><td><div className="table-entity"><strong>{device.vendor__name || 'Sin fabricante'}</strong><span>{device.model__name || 'Sin modelo'}</span></div></td><td><code>{device.management_ip || 'Sin asignar'}</code></td><td><span className={`status ${device.status === 'active' ? 'success' : ''}`}>{statusLabels[device.status] || device.status}</span></td><td>{deviceTypeLabels[device.device_type] || device.device_type}</td><td className="action-cell"><button className="table-action-button detail" type="button" onClick={() => onView(device)}><Eye size={15} aria-hidden="true" /><span>Detalle</span></button>{canEdit && <><button className="table-action-button edit" type="button" onClick={() => onEdit(device)}><Pencil size={15} aria-hidden="true" /><span>Editar</span></button>{device.status !== 'retired' && <button className="table-action-button deactivate" type="button" disabled={saving} onClick={() => onDeactivate(device)}><Ban size={15} aria-hidden="true" /><span>Desactivar</span></button>}</>}</td></tr>)}</tbody></table></div>
+      <TablePagination page={currentPage} pageCount={pageCount} total={devices.length} onChange={setPage} />
+    </>
+  )
+}
+
+function AdministrationPanel({ user, search, view }: { user: User; search: string; view: 'users' | 'roles' }) {
+  const canViewUsers = user.can_view_users
+  const canViewRoles = user.can_view_roles
+  const canAssignRoles = user.can_change_roles && canViewRoles
+  const canManageDirectPermissions = user.can_manage_direct_permissions
+  const [users, setUsers] = useState<ManagedUser[]>([])
+  const [roles, setRoles] = useState<ManagedRole[]>([])
+  const [permissions, setPermissions] = useState<ManagedPermission[]>([])
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const [userForm, setUserForm] = useState<ManagedUser | 'new' | null>(null)
+  const [roleForm, setRoleForm] = useState<ManagedRole | 'new' | null>(null)
+  const [userStatusFilter, setUserStatusFilter] = useState('true')
+  const [userAccessFilter, setUserAccessFilter] = useState('')
+  const [userGroupFilter, setUserGroupFilter] = useState('')
+  const [roleAppFilter, setRoleAppFilter] = useState('')
+
+  useEffect(() => {
+    let cancelled = false
+    async function load() {
+      setLoading(true)
+      setError('')
+      try {
+        if (view === 'users' && canViewUsers) {
+          const result = await api<{ users: ManagedUser[] }>('/api/accounts/users/')
+          if (!cancelled) setUsers(result.users)
+          if (canViewRoles) {
+            const roleResult = await api<{ roles: ManagedRole[]; permissions: ManagedPermission[] }>('/api/accounts/roles/')
+            if (!cancelled) {
+              setRoles(roleResult.roles)
+              setPermissions(roleResult.permissions)
+            }
+          }
+          if (canManageDirectPermissions) {
+            const permissionResult = await api<{ permissions: ManagedPermission[] }>('/api/accounts/permissions/')
+            if (!cancelled) setPermissions(permissionResult.permissions)
+          }
+        } else if (view === 'roles' && canViewRoles) {
+          const result = await api<{ roles: ManagedRole[]; permissions: ManagedPermission[] }>('/api/accounts/roles/')
+          if (!cancelled) {
+            setRoles(result.roles)
+            setPermissions(result.permissions)
+          }
+        }
+      } catch (err) {
+        if (!cancelled) setError(err instanceof Error ? err.message : 'No se pudo cargar la administración.')
+      } finally {
+        if (!cancelled) setLoading(false)
+      }
+    }
+    void load()
+    return () => { cancelled = true }
+  }, [view, canViewUsers, canViewRoles, canManageDirectPermissions])
+
+  async function saveUser(values: ManagedUserPayload, userId?: number) {
+    setSaving(true)
+    setError('')
+    try {
+      const path = userId ? `/api/accounts/users/${userId}/` : '/api/accounts/users/'
+      const result = await api<{ user: ManagedUser }>(path, {
+        method: userId ? 'PATCH' : 'POST',
+        body: JSON.stringify(values),
+      })
+      setUsers((current) => userId
+        ? current.map((item) => item.id === userId ? result.user : item)
+        : [...current, result.user].sort((a, b) => a.username.localeCompare(b.username)))
+      setUserForm(null)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo guardar el usuario.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function deactivateUser(record: ManagedUser) {
+    if (record.id === user.id || !record.is_active || (record.is_superuser && !user.is_superuser)) return
+    if (!window.confirm(`¿Desactivar al usuario "${record.username}"? Su cuenta se conservará y podrás consultarla con el filtro de inactivos.`)) return
+    setSaving(true)
+    setError('')
+    try {
+      const result = await api<{ user: ManagedUser }>(`/api/accounts/users/${record.id}/`, {
+        method: 'PATCH',
+        body: JSON.stringify({ is_active: false }),
+      })
+      setUsers((current) => current.map((item) => item.id === record.id ? result.user : item))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo desactivar el usuario.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function saveRole(values: { name: string; permission_ids?: number[] }, roleId?: number) {
+    setSaving(true)
+    setError('')
+    try {
+      const path = roleId ? `/api/accounts/roles/${roleId}/` : '/api/accounts/roles/'
+      const result = await api<ManagedRole>(path, {
+        method: roleId ? 'PATCH' : 'POST',
+        body: JSON.stringify(values),
+      })
+      setRoles((current) => roleId
+        ? current.map((item) => item.id === roleId ? result : item)
+        : [...current, result].sort((a, b) => a.name.localeCompare(b.name)))
+      setRoleForm(null)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo guardar el rol.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function deleteRole(role: ManagedRole) {
+    if (role.is_protected || role.member_count > 0) return
+    if (!window.confirm(`¿Eliminar el rol "${role.name}"? Esta acción no se puede deshacer.`)) return
+    setSaving(true)
+    setError('')
+    try {
+      await api<void>(`/api/accounts/roles/${role.id}/`, { method: 'DELETE' })
+      setRoles((current) => current.filter((item) => item.id !== role.id))
+      setUsers((current) => current.map((item) => ({
+        ...item,
+        groups: item.groups.filter((group) => group.id !== role.id),
+      })))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo eliminar el rol.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const filteredUsers = users.filter((item) =>
+    `${item.username} ${item.first_name} ${item.last_name} ${item.email} ${item.groups.map((group) => group.name).join(' ')}`
+      .toLowerCase()
+      .includes(search.toLowerCase())
+    && (!userStatusFilter || String(item.is_active) === userStatusFilter)
+    && (!userAccessFilter || (userAccessFilter === 'superuser'
+      ? item.is_superuser
+      : userAccessFilter === 'admin'
+        ? item.is_staff && !item.is_superuser
+        : !item.is_staff && !item.is_superuser))
+    && (!userGroupFilter || item.groups.some((group) => String(group.id) === userGroupFilter)),
+  )
+  const filteredRoles = roles.filter((role) =>
+    `${role.name} ${permissions.filter((permission) => role.permission_ids.includes(permission.id)).map((permission) => permission.name).join(' ')}`
+      .toLowerCase()
+      .includes(search.toLowerCase())
+    && (!roleAppFilter || permissions.some((permission) =>
+      permission.app_label === roleAppFilter && role.permission_ids.includes(permission.id),
+    )),
+  )
+  const userGroups = [...new Map(users.flatMap((item) => item.groups).map((group) => [group.id, group])).values()]
+
+  return (
+    <section className="panel full-panel administration-panel">
+      <div className="panel-heading">
+        <div>
+          <p className="eyebrow">Seguridad</p>
+          <h1>{view === 'users' ? 'Usuarios' : 'Roles y permisos'}</h1>
+        </div>
+        {view === 'users' && user.can_add_users && <button className="add-device-button" onClick={() => setUserForm('new')}><Plus size={17} />Agregar usuario</button>}
+        {view === 'roles' && user.can_add_roles && <button className="add-device-button" onClick={() => setRoleForm('new')}><Plus size={17} />Agregar rol</button>}
+      </div>
+      {error && !userForm && !roleForm && <div className="error-banner admin-error">{error}</div>}
+      {loading
+        ? <div className="loading">Cargando administración...</div>
+        : view === 'users'
+          ? <>
+            <div className="filter-bar" aria-label="Filtros de usuarios">
+              <select aria-label="Filtrar usuarios por estado" value={userStatusFilter} onChange={(event) => setUserStatusFilter(event.target.value)}>
+                <option value="true">Activos</option><option value="false">Inactivos</option><option value="">Todos los estados</option>
+              </select>
+              <select aria-label="Filtrar usuarios por acceso" value={userAccessFilter} onChange={(event) => setUserAccessFilter(event.target.value)}>
+                <option value="">Todos los accesos</option><option value="superuser">Superusuarios</option><option value="admin">Django Admin</option><option value="app">Solo aplicación</option>
+              </select>
+              <select aria-label="Filtrar usuarios por rol" value={userGroupFilter} onChange={(event) => setUserGroupFilter(event.target.value)}>
+                <option value="">Todos los roles</option>{userGroups.map((group) => <option value={group.id} key={group.id}>{group.name}</option>)}
+              </select>
+            </div>
+            {filteredUsers.length
+              ? <div className="table-wrap">
+              <table>
+                <thead><tr><th>Usuario</th><th>Correo</th><th>Roles</th><th>Estado</th><th>Acceso</th>{user.can_change_users && <th>Acciones</th>}</tr></thead>
+                <tbody>{filteredUsers.map((item) => <tr key={item.id}>
+                  <td><div className="table-entity"><strong>{item.username}</strong><span>{`${item.first_name} ${item.last_name}`.trim() || 'Sin nombre'}</span></div></td>
+                  <td>{item.email || 'Sin correo'}</td>
+                  <td>{item.groups.length ? item.groups.map((group) => <span className="role-chip" key={group.id}>{group.name}</span>) : 'Sin rol asignado'}</td>
+                  <td><span className={`status ${item.is_active ? 'success' : ''}`}>{item.is_active ? 'Activo' : 'Inactivo'}</span></td>
+                  <td>{item.is_superuser ? 'Superusuario' : item.is_staff ? 'Django Admin' : 'Aplicación'}</td>
+                  {user.can_change_users && <td className="action-cell">{(!item.is_superuser || user.is_superuser) && <>
+                    <button className="table-action-button edit" type="button" onClick={() => setUserForm(item)}><Pencil size={15} aria-hidden="true" /><span>Editar</span></button>
+                    {item.is_active && item.id !== user.id && <button className="table-action-button deactivate" type="button" onClick={() => void deactivateUser(item)} disabled={saving}><Ban size={15} aria-hidden="true" /><span>Desactivar</span></button>}
+                  </>}</td>}
+                </tr>)}</tbody>
+              </table>
+            </div>
+            : <div className="empty-state"><Users size={28} /><h3>No hay usuarios para mostrar</h3><p>Agrega un usuario o cambia la búsqueda o los filtros.</p></div>}
+          </>
+          : <>
+            <div className="filter-bar" aria-label="Filtros de roles">
+            <select aria-label="Filtrar roles por aplicación" value={roleAppFilter} onChange={(event) => setRoleAppFilter(event.target.value)}>
+              <option value="">Permisos de todas las aplicaciones</option>
+              {[...new Set(permissions.map((permission) => permission.app_label))].sort().map((appLabel) => <option value={appLabel} key={appLabel}>{appLabel}</option>)}
+            </select>
+            </div>
+            {filteredRoles.length
+            ? <div className="table-wrap">
+              <table>
+              <thead><tr><th>Rol</th><th>Usuarios asignados</th><th>Permisos</th>{(user.can_change_roles || user.can_delete_roles) && <th>Acciones</th>}</tr></thead>
+                <tbody>{filteredRoles.map((role) => <tr key={role.id}>
+                  <td><strong className="catalog-name">{role.name}</strong></td>
+                  <td>{role.member_count}</td>
+                  <td>{role.permission_ids.length} permisos</td>
+                {(user.can_change_roles || user.can_delete_roles) && <td className="action-cell">
+                  {user.can_change_roles && <button className="table-action-button edit" type="button" onClick={() => setRoleForm(role)}><Pencil size={15} aria-hidden="true" /><span>Editar</span></button>}
+                  <button
+                    className="table-action-button deactivate"
+                    type="button"
+                    disabled={saving || !user.can_delete_roles || role.is_protected || role.member_count > 0}
+                    title={!user.can_delete_roles ? 'Necesitas el permiso para eliminar roles.' : role.is_protected ? 'Rol protegido del sistema.' : role.member_count > 0 ? `No se puede eliminar: tiene ${role.member_count} usuarios asignados.` : 'Eliminar rol'}
+                    onClick={() => void deleteRole(role)}
+                  ><Trash2 size={15} aria-hidden="true" /><span>Eliminar</span></button>
+                </td>}
+                </tr>)}</tbody>
+              </table>
+            </div>
+            : <div className="empty-state"><Shield size={28} /><h3>No hay roles para mostrar</h3><p>Agrega un rol o cambia la búsqueda o los filtros.</p></div>}
+          </>}
+      {userForm && <ManagedUserForm
+        record={userForm === 'new' ? undefined : userForm}
+        roles={roles}
+        permissions={permissions}
+        canAssignRoles={canAssignRoles}
+        canManageDirectPermissions={canManageDirectPermissions}
+        canManageStaff={user.is_superuser}
+        currentUserId={user.id}
+        saving={saving}
+        error={error}
+        onCancel={() => setUserForm(null)}
+        onSubmit={saveUser}
+      />}
+      {roleForm && <ManagedRoleForm
+        record={roleForm === 'new' ? undefined : roleForm}
+        permissions={permissions}
+        canEditPermissions={user.can_change_roles}
+        saving={saving}
+        error={error}
+        onCancel={() => setRoleForm(null)}
+        onSubmit={saveRole}
+      />}
+    </section>
+  )
+}
+
+type ManagedUserPayload = {
+  username: string
+  first_name: string
+  last_name: string
+  email: string
+  password?: string
+  is_active: boolean
+  is_staff?: boolean
+  group_ids?: number[]
+  permission_ids?: number[]
+}
+
+function ManagedUserForm({ record, roles, permissions, canAssignRoles, canManageDirectPermissions, canManageStaff, currentUserId, saving, error, onCancel, onSubmit }: {
+  record?: ManagedUser
+  roles: ManagedRole[]
+  permissions: ManagedPermission[]
+  canAssignRoles: boolean
+  canManageDirectPermissions: boolean
+  canManageStaff: boolean
+  currentUserId: number
+  saving: boolean
+  error: string
+  onCancel: () => void
+  onSubmit: (values: ManagedUserPayload, userId?: number) => Promise<void>
+}) {
+  const [username, setUsername] = useState(record?.username || '')
+  const [firstName, setFirstName] = useState(record?.first_name || '')
+  const [lastName, setLastName] = useState(record?.last_name || '')
+  const [email, setEmail] = useState(record?.email || '')
+  const [password, setPassword] = useState('')
+  const [isActive, setIsActive] = useState(record?.is_active ?? true)
+  const [isStaff, setIsStaff] = useState(record?.is_staff ?? false)
+  const [groupIds, setGroupIds] = useState<number[]>(record?.groups.map((group) => group.id) || [])
+  const [permissionIds, setPermissionIds] = useState<number[]>(record?.direct_permission_ids || [])
+  const permissionGroups = permissions.reduce<Record<string, ManagedPermission[]>>((groups, permission) => {
+    groups[permission.app_label] = [...(groups[permission.app_label] || []), permission]
+    return groups
+  }, {})
+
+  function submit(event: FormEvent) {
+    event.preventDefault()
+    const values: ManagedUserPayload = {
+      username,
+      first_name: firstName,
+      last_name: lastName,
+      email,
+      is_active: isActive,
+    }
+    if (password) values.password = password
+    if (canAssignRoles) values.group_ids = groupIds
+    if (canManageDirectPermissions) values.permission_ids = permissionIds
+    if (canManageStaff) values.is_staff = isStaff
+    void onSubmit(values, record?.id)
+  }
+
+  function toggleGroup(groupId: number) {
+    setGroupIds((current) => current.includes(groupId)
+      ? current.filter((id) => id !== groupId)
+      : [...current, groupId])
+  }
+
+  function togglePermission(permissionId: number) {
+    setPermissionIds((current) => current.includes(permissionId)
+      ? current.filter((id) => id !== permissionId)
+      : [...current, permissionId])
+  }
+
+  return (
+    <div className="modal-backdrop" role="presentation">
+      <section className="device-modal" role="dialog" aria-modal="true" aria-labelledby="managed-user-title">
+        <div className="modal-heading"><div><p className="eyebrow">Administrar usuarios</p><h2 id="managed-user-title">{record ? 'Editar usuario' : 'Crear usuario'}</h2></div><button className="icon-button" onClick={onCancel} aria-label="Cerrar formulario">×</button></div>
+        {error && <div className="error-banner">{error}</div>}
+        <form className="device-form" onSubmit={submit}>
+          <label>Nombre de usuario *<input required maxLength={150} value={username} onChange={(event) => setUsername(event.target.value)} autoComplete="off" /></label>
+          <label>Correo electrónico<input type="email" maxLength={254} value={email} onChange={(event) => setEmail(event.target.value)} /></label>
+          <label>Nombres<input maxLength={150} value={firstName} onChange={(event) => setFirstName(event.target.value)} /></label>
+          <label>Apellidos<input maxLength={150} value={lastName} onChange={(event) => setLastName(event.target.value)} /></label>
+          <label className="wide-field">{record ? 'Nueva contraseña (opcional)' : 'Contraseña *'}<input type="password" required={!record} value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="new-password" /></label>
+          <label className="demo-check"><input type="checkbox" checked={isActive} disabled={record?.id === currentUserId && isActive} onChange={(event) => setIsActive(event.target.checked)} />Cuenta activa</label>
+          {canManageStaff && <label className="demo-check"><input type="checkbox" checked={isStaff} onChange={(event) => setIsStaff(event.target.checked)} />Acceso a Django Admin</label>}
+          {canAssignRoles
+            ? <div className="wide-field"><strong className="field-title">Roles</strong><div className="choice-list">{roles.map((role) => <label className="choice-item" key={role.id}><input type="checkbox" checked={groupIds.includes(role.id)} onChange={() => toggleGroup(role.id)} />{role.name}</label>)}</div></div>
+            : record && <p className="wide-field form-notice">Roles actuales: {record.groups.map((group) => group.name).join(', ') || 'ninguno'}. Para asignarlos, necesitas poder consultar y modificar los roles.</p>}
+          {canManageDirectPermissions && <div className="wide-field permission-groups">
+            <strong className="field-title">Permisos directos del usuario</strong>
+            <p className="form-notice">Estos permisos se asignan solo a esta cuenta y se suman a los permisos de sus roles.</p>
+            {Object.entries(permissionGroups).map(([appLabel, appPermissions]) => <section className="permission-group" key={appLabel}>
+              <h3>{appLabel}</h3>
+              <div className="choice-list">{appPermissions.map((permission) => <label className="choice-item" key={permission.id}><input type="checkbox" checked={permissionIds.includes(permission.id)} onChange={() => togglePermission(permission.id)} />{permission.name}</label>)}</div>
+            </section>)}
+          </div>}
+          {record?.id === currentUserId && isActive && <p className="wide-field form-notice">No puedes desactivar tu propia cuenta.</p>}
+          {record?.is_superuser && <p className="wide-field form-notice">Esta cuenta es superusuario. Su privilegio de superusuario no se modifica desde React.</p>}
+          <div className="form-actions"><button type="button" className="secondary-button" onClick={onCancel}>Cancelar</button><button type="submit" className="primary-button" disabled={saving}>{saving ? 'Guardando...' : 'Guardar usuario'}</button></div>
+        </form>
+      </section>
+    </div>
+  )
+}
+
+function ManagedRoleForm({ record, permissions, canEditPermissions, saving, error, onCancel, onSubmit }: {
+  record?: ManagedRole
+  permissions: ManagedPermission[]
+  canEditPermissions: boolean
+  saving: boolean
+  error: string
+  onCancel: () => void
+  onSubmit: (values: { name: string; permission_ids?: number[] }, roleId?: number) => Promise<void>
+}) {
+  const [name, setName] = useState(record?.name || '')
+  const [permissionIds, setPermissionIds] = useState<number[]>(record?.permission_ids || [])
+  const permissionGroups = permissions.reduce<Record<string, ManagedPermission[]>>((groups, permission) => {
+    groups[permission.app_label] = [...(groups[permission.app_label] || []), permission]
+    return groups
+  }, {})
+  const appLabels: Record<string, string> = {
+    accounts: 'Usuarios',
+    auth: 'Autenticación y roles',
+    backups: 'Respaldos',
+    inventory: 'Inventario',
+  }
+  const allPermissionIds = permissions.map((permission) => permission.id)
+  const allPermissionsSelected = allPermissionIds.length > 0
+    && allPermissionIds.every((id) => permissionIds.includes(id))
+
+  function togglePermission(permissionId: number) {
+    setPermissionIds((current) => current.includes(permissionId)
+      ? current.filter((id) => id !== permissionId)
+      : [...current, permissionId])
+  }
+
+  function submit(event: FormEvent) {
+    event.preventDefault()
+    const values: { name: string; permission_ids?: number[] } = { name }
+    if (canEditPermissions) values.permission_ids = permissionIds
+    void onSubmit(values, record?.id)
+  }
+
+  return (
+    <div className="modal-backdrop" role="presentation">
+      <section className="device-modal role-modal" role="dialog" aria-modal="true" aria-labelledby="managed-role-title">
+        <div className="modal-heading"><div><p className="eyebrow">Administrar roles</p><h2 id="managed-role-title">{record ? 'Editar rol' : 'Crear rol'}</h2></div><button className="icon-button" onClick={onCancel} aria-label="Cerrar formulario">×</button></div>
+        {error && <div className="error-banner">{error}</div>}
+        <form className="device-form" onSubmit={submit}>
+          <label className="wide-field">Nombre del rol *<input required maxLength={150} value={name} onChange={(event) => setName(event.target.value)} /></label>
+          {canEditPermissions
+            ? <div className="wide-field permission-groups">
+              <div className="permission-selector-heading">
+                <strong className="field-title">Permisos</strong>
+                <button
+                  className="permission-selection-button"
+                  type="button"
+                  aria-pressed={allPermissionsSelected}
+                  disabled={!allPermissionIds.length}
+                  onClick={() => setPermissionIds((current) => togglePermissionSelection(current, allPermissionIds))}
+                >{allPermissionsSelected ? 'Quitar todos' : 'Seleccionar todos'}</button>
+              </div>
+              {Object.entries(permissionGroups).map(([appLabel, appPermissions]) => <section className="permission-group" key={appLabel}>
+                <div className="permission-group-heading">
+                  <h3>{appLabels[appLabel] || appLabel}</h3>
+                  <button
+                    className="permission-selection-button"
+                    type="button"
+                    aria-pressed={appPermissions.every((permission) => permissionIds.includes(permission.id))}
+                    onClick={() => setPermissionIds((current) => togglePermissionSelection(current, appPermissions.map((permission) => permission.id)))}
+                  >{appPermissions.every((permission) => permissionIds.includes(permission.id)) ? 'Quitar todos' : 'Seleccionar todos'}</button>
+                </div>
+                <div className="choice-list">{appPermissions.map((permission) => <label className="choice-item" key={permission.id}><input type="checkbox" checked={permissionIds.includes(permission.id)} onChange={() => togglePermission(permission.id)} />{permission.name}</label>)}</div>
+              </section>)}
+            </div>
+            : <p className="wide-field form-notice">No tienes permiso para modificar los permisos del rol.</p>}
+          <div className="form-actions"><button type="button" className="secondary-button" onClick={onCancel}>Cancelar</button><button type="submit" className="primary-button" disabled={saving}>{saving ? 'Guardando...' : 'Guardar rol'}</button></div>
+        </form>
+      </section>
+    </div>
   )
 }
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null)
   const [authError, setAuthError] = useState('')
+  const [theme, setTheme] = useState<Theme>(() =>
+    window.localStorage.getItem('sigred-theme') === 'dark' ? 'dark' : 'light',
+  )
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme
+    window.localStorage.setItem('sigred-theme', theme)
+  }, [theme])
 
   useEffect(() => {
     api<User>('/api/auth/me/')
@@ -986,6 +1762,11 @@ export default function App() {
   }, [])
 
   return user
-    ? <AppShell user={user} onLogout={() => setUser(null)} />
+    ? <AppShell
+      user={user}
+      theme={theme}
+      onToggleTheme={() => setTheme((current) => current === 'dark' ? 'light' : 'dark')}
+      onLogout={() => setUser(null)}
+    />
     : <Login initialError={authError} onLogin={setUser} />
 }
