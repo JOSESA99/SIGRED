@@ -20,7 +20,6 @@ from inventory.models import (
     DeviceModel,
     InstitutionalUnit,
     Location,
-    SuperiorUnit,
     Vendor,
 )
 from inventory.serializers import (
@@ -28,17 +27,11 @@ from inventory.serializers import (
     DeviceModelSerializer,
     InstitutionalUnitSerializer,
     LocationSerializer,
-    SuperiorUnitSerializer,
     VendorSerializer,
 )
 
 
 INVENTORY_CATALOGS = {
-    "superior_units": (
-        SuperiorUnit,
-        SuperiorUnitSerializer,
-        "superiorunit",
-    ),
     "units": (
         InstitutionalUnit,
         InstitutionalUnitSerializer,
@@ -79,6 +72,14 @@ def _serialize_user(user):
         "can_view_backups": user.has_perm("backups.view_backuppolicy"),
         "can_view_runs": user.has_perm("backups.view_backuprun"),
         "can_execute_backups": user.has_perm("backups.execute_backuprun"),
+        "can_view_users": user.has_perm("accounts.view_user"),
+        "can_add_users": user.has_perm("accounts.add_user"),
+        "can_change_users": user.has_perm("accounts.change_user"),
+        "can_view_roles": user.has_perm("auth.view_group"),
+        "can_add_roles": user.has_perm("auth.add_group"),
+        "can_change_roles": user.has_perm("auth.change_group"),
+        "can_delete_roles": user.has_perm("auth.delete_group"),
+        "can_manage_direct_permissions": user.has_perm("auth.change_permission"),
         "oxidized_enabled": settings.OXIDIZED_ENABLED,
     }
 
@@ -227,11 +228,6 @@ def inventory_device_options(request):
         )
     return Response(
         {
-            "superior_units": list(
-                SuperiorUnit.objects.filter(is_active=True)
-                .order_by("name")
-                .values("id", "name", "city", "description")
-            ),
             "units": list(
                 InstitutionalUnit.objects.filter(is_active=True)
                 .order_by("name")
@@ -240,8 +236,8 @@ def inventory_device_options(request):
                     "name",
                     "code",
                     "unit_type",
-                    "superior_unit_id",
-                    "superior_unit__name",
+                    "parent_id",
+                    "parent__name",
                 )
             ),
             "locations": list(

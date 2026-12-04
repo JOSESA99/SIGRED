@@ -18,5 +18,5 @@ Reglas de trabajo:
 - Crear datos de demostración claramente marcados como tales cuando no haya acceso a equipos reales.
 - No asumir que todos los dispositivos admiten los mismos protocolos, comandos o métricas.
 - Mantener separadas las responsabilidades: Santiago en respaldos/configuraciones, Kevin en monitoreo/incidentes, ambos en inventario común, usuarios, permisos e integración.
-- Documentar qué pertenece a SIGRED y qué queda gestionado por Oxidized o Zabbix.
+- Documentar qué pertenece a SIGRED y qué queda gestionado por Oxidized.
 - No crear tablas de dominio ni ejecutar nuevas migraciones sin revisar antes el diseño propuesto.

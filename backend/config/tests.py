@@ -107,7 +107,6 @@ class InventoryWriteApiTests(SimpleTestCase):
         force_authenticate(request, user=user)
         with ExitStack() as stack:
             for model in (
-                "SuperiorUnit",
                 "InstitutionalUnit",
                 "Location",
                 "Vendor",
@@ -120,52 +119,8 @@ class InventoryWriteApiTests(SimpleTestCase):
             response = inventory_device_options(request)
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.data["superior_units"], [])
         self.assertEqual(response.data["units"], [])
         self.assertEqual(response.data["locations"], [])
-
-    def test_inventory_options_include_superior_unit_for_institutional_unit(self):
-        factory = APIRequestFactory()
-        user = SimpleNamespace(
-            is_authenticated=True,
-            has_perm=lambda permission: permission == "inventory.view_device",
-        )
-        request = factory.get("/api/inventory/options/")
-        force_authenticate(request, user=user)
-        option_data = {
-            "SuperiorUnit": [
-                {
-                    "id": 8,
-                    "name": "Ciudad Universitaria",
-                    "city": "Tarapoto",
-                    "description": "",
-                }
-            ],
-            "InstitutionalUnit": [
-                {
-                    "id": 2,
-                    "name": "FISI",
-                    "code": "FISI",
-                    "unit_type": "faculty",
-                    "superior_unit_id": 8,
-                    "superior_unit__name": "Ciudad Universitaria",
-                }
-            ],
-            "Location": [],
-            "Vendor": [],
-            "DeviceModel": [],
-        }
-
-        with ExitStack() as stack:
-            for model, records in option_data.items():
-                manager = stack.enter_context(
-                    patch(f"config.api_views.{model}.objects.filter")
-                )
-                manager.return_value.order_by.return_value.values.return_value = records
-            response = inventory_device_options(request)
-
-        self.assertEqual(response.data["superior_units"], option_data["SuperiorUnit"])
-        self.assertEqual(response.data["units"], option_data["InstitutionalUnit"])
 
     def test_catalog_creation_saves_and_returns_created_record(self):
         factory = APIRequestFactory()
@@ -192,35 +147,6 @@ class InventoryWriteApiTests(SimpleTestCase):
 
         self.assertEqual(response.status_code, 201)
         self.assertEqual(response.data, {"id": 1, "name": "Test unit"})
-        serializer.save.assert_called_once()
-
-    def test_superior_unit_catalog_requires_its_add_permission(self):
-        factory = APIRequestFactory()
-        user = SimpleNamespace(
-            is_authenticated=True,
-            has_perm=lambda permission: permission == "inventory.add_superiorunit",
-        )
-        request = factory.post(
-            "/api/inventory/catalogs/superior_units/",
-            {"name": "Ciudad Universitaria", "city": "Tarapoto"},
-            format="json",
-        )
-        force_authenticate(request, user=user)
-        serializer = Mock()
-        serializer.is_valid.return_value = True
-        serializer.data = {"id": 1, "name": "Ciudad Universitaria"}
-        serializer_class = Mock(return_value=serializer)
-
-        with patch.dict(
-            "config.api_views.INVENTORY_CATALOGS",
-            {"superior_units": (None, serializer_class, "superiorunit")},
-        ):
-            response = inventory_catalog_save(
-                request,
-                catalog_type="superior_units",
-            )
-
-        self.assertEqual(response.status_code, 201)
         serializer.save.assert_called_once()
 
     def test_catalog_list_includes_records_for_inventory_viewers(self):

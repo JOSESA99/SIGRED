@@ -1,0 +1,15 @@
+ROLE_ADMINISTRATORS = "Administradores SIGRED"
+ROLE_INVENTORY_MANAGERS = "Gestores de inventario"
+ROLE_BACKUP_MANAGERS = "Gestores de respaldos"
+ROLE_MONITORING_MANAGERS = "Gestores de monitoreo"
+ROLE_READ_ONLY = "Consulta SIGRED"
+
+PROTECTED_SYSTEM_ROLE_NAMES = frozenset(
+    {
+        ROLE_ADMINISTRATORS,
+        ROLE_INVENTORY_MANAGERS,
+        ROLE_BACKUP_MANAGERS,
+        ROLE_MONITORING_MANAGERS,
+        ROLE_READ_ONLY,
+    }
+)

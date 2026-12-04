@@ -6,7 +6,6 @@ from .models import (
     DeviceModel,
     InstitutionalUnit,
     Location,
-    SuperiorUnit,
     Vendor,
 )
 
@@ -42,33 +41,19 @@ class InstitutionalUnitSerializer(FullCleanModelSerializer):
         allow_null=True,
         max_length=50,
     )
-    superior_unit = serializers.PrimaryKeyRelatedField(
-        queryset=SuperiorUnit.objects.filter(is_active=True),
+    parent = serializers.PrimaryKeyRelatedField(
+        queryset=InstitutionalUnit.objects.filter(is_active=True),
         allow_null=True,
         required=False,
     )
 
     class Meta:
         model = InstitutionalUnit
-        fields = (
-            "id",
-            "name",
-            "code",
-            "unit_type",
-            "superior_unit",
-            "is_active",
-        )
+        fields = ("id", "name", "code", "unit_type", "parent", "is_active")
         read_only_fields = ("id",)
 
     def validate_code(self, value):
         return value or None
-
-
-class SuperiorUnitSerializer(FullCleanModelSerializer):
-    class Meta:
-        model = SuperiorUnit
-        fields = ("id", "name", "city", "description", "is_active")
-        read_only_fields = ("id",)
 
 
 class LocationSerializer(FullCleanModelSerializer):

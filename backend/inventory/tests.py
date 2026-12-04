@@ -2,7 +2,6 @@ from django.core.exceptions import ValidationError
 from django.test import SimpleTestCase
 
 from .models import Device, DeviceModel, InstitutionalUnit, Location, Vendor
-from .serializers import LocationSerializer
 
 
 class InventoryConsistencyTests(SimpleTestCase):

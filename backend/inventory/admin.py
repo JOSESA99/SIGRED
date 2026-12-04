@@ -9,25 +9,16 @@ from .models import (
     ExternalIdentifier,
     InstitutionalUnit,
     Location,
-    SuperiorUnit,
     Vendor,
 )
 
 
-@admin.register(SuperiorUnit)
-class SuperiorUnitAdmin(admin.ModelAdmin):
-    list_display = ("name", "city", "is_active")
-    list_filter = ("is_active", "city")
-    search_fields = ("name", "city")
-
-
 @admin.register(InstitutionalUnit)
 class InstitutionalUnitAdmin(admin.ModelAdmin):
-    list_display = ("name", "code", "unit_type", "superior_unit", "is_active")
+    list_display = ("name", "code", "unit_type", "parent", "is_active")
     list_filter = ("unit_type", "is_active")
     search_fields = ("name", "code")
-    autocomplete_fields = ("superior_unit",)
-    exclude = ("parent",)
+    autocomplete_fields = ("parent",)
 
 
 @admin.register(Location)

@@ -212,7 +212,7 @@ Indica capacidades confirmadas o pendientes por dispositivo.
 |---|---|---|
 | `id` | PK | Identificador. |
 | `device_id` | FK | Dispositivo. |
-| `capability` | opción | SSH, Telnet, SNMP, API, Oxidized, Zabbix, restauración u otra. |
+| `capability` | opción | SSH, Telnet, SNMP, API, Oxidized, restauración u otra. |
 | `status` | opción | Desconocida, soportada, no soportada o pendiente de prueba. |
 | `source` | opción | Manual, detectada o importada. |
 | `notes` | texto | Evidencia u observaciones. |
@@ -226,13 +226,13 @@ Restricción: una capacidad no puede repetirse para el mismo dispositivo.
 
 Modelo: `ExternalIdentifier`.
 
-Relaciona un dispositivo de SIGRED con un nodo de Oxidized, host de Zabbix u otro sistema.
+Relaciona un dispositivo de SIGRED con un nodo de Oxidized u otro sistema.
 
 | Campo | Tipo lógico | Descripción |
 |---|---|---|
 | `id` | PK | Identificador. |
 | `device_id` | FK | Dispositivo de SIGRED. |
-| `system` | opción | Oxidized, Zabbix, inventario institucional u otro. |
+| `system` | opción | Oxidized, inventario institucional u otro. |
 | `external_id` | texto | Identificador utilizado por el sistema externo. |
 | `external_name` | texto | Nombre externo opcional. |
 | `url` | URL | Enlace opcional. |

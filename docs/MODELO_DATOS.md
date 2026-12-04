@@ -9,7 +9,6 @@ La prioridad de implementación es exponer en React las funciones de inventario 
 - El inventario común es la base para los módulos de Santiago y Kevin.
 - SIGRED guarda datos operativos propios, trazabilidad, permisos, estados resumidos y referencias externas.
 - Oxidized debe conservar la recolección e historial técnico de configuraciones mientras no se decida otra arquitectura.
-- Zabbix debe conservar el historial detallado de monitoreo y métricas mientras no se justifique duplicarlo.
 - Las credenciales y secretos no deben almacenarse en texto plano.
 - Los equipos reales, restauraciones y cambios de configuración requieren autorización de la OTI.
 - Las capacidades por dispositivo deben modelarse de forma explícita; no se debe asumir que todos los equipos soportan lo mismo.
@@ -165,7 +164,7 @@ Campos principales:
 
 - `id`
 - `device`
-- `capability`: ssh, telnet, snmp, api, oxidized_backup, zabbix_monitoring, config_restore, interface_metrics, otro.
+- `capability`: ssh, telnet, snmp, api, oxidized_backup, config_restore, interface_metrics, otro.
 - `status`: unknown, supported, unsupported, pending_test.
 - `source`: manual, detected, imported.
 - `notes`
@@ -183,7 +182,7 @@ Campos principales:
 
 - `id`
 - `device`
-- `system`: oxidized, zabbix, inventario_institucional, otro.
+- `system`: oxidized, inventario_institucional, otro.
 - `external_id`
 - `external_name`
 - `url`
@@ -375,7 +374,6 @@ Campos principales:
 - `name`
 - `description`
 - `is_active`
-- `zabbix_template_ref`
 - `created_at`
 - `updated_at`
 
@@ -389,15 +387,12 @@ Campos principales:
 - `device`
 - `profile`
 - `enabled`
-- `zabbix_host_id`
-- `zabbix_host_name`
 - `last_sync_at`
 - `last_known_availability`
 
 Restricciones sugeridas:
 
 - Único por `device`.
-- `zabbix_host_id` único cuando exista.
 
 ### `AlertRule`
 
@@ -410,12 +405,10 @@ Campos principales:
 - `scope`: device, unit, location, global.
 - `severity`: info, warning, average, high, disaster.
 - `condition_summary`
-- `zabbix_trigger_ref`
 - `is_active`
 
 Notas:
 
-- Zabbix mantiene la evaluación técnica de triggers cuando aplique.
 - SIGRED conserva la regla de negocio, alcance y trazabilidad local.
 
 ### `MonitoringEvent`
@@ -426,7 +419,7 @@ Campos principales:
 
 - `id`
 - `device`
-- `source`: zabbix, manual, system.
+- `source`: manual, system.
 - `external_ref`
 - `severity`
 - `status`: open, acknowledged, resolved, ignored.
@@ -436,7 +429,6 @@ Campos principales:
 
 Notas:
 
-- No duplicar todo el historial de métricas de Zabbix.
 - Guardar solo eventos necesarios para flujos de incidentes e indicadores.
 
 ### `Incident`
@@ -548,7 +540,7 @@ Campos principales:
 
 - `id`
 - `name`
-- `integration_type`: oxidized, zabbix, institutional_inventory, other.
+- `integration_type`: oxidized, institutional_inventory, other.
 - `base_url`
 - `status`: planned, configured, active, disabled, error.
 - `last_checked_at`
@@ -595,13 +587,6 @@ Campos principales:
 - Conexión técnica a equipos para respaldo de configuraciones.
 - Recolección de configuraciones.
 - Historial técnico de configuraciones y diferencias, salvo que se decida almacenar una copia parcial o completa en SIGRED con justificación.
-
-### Zabbix
-
-- Recolección de métricas.
-- Historial detallado de métricas.
-- Evaluación técnica de triggers.
-- Disponibilidad y monitoreo de bajo nivel.
 
 ## Orden de implementación sugerido
 
