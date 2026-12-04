@@ -5,6 +5,29 @@ from django.db import models
 from inventory.models import Device, DeviceCapability, TimeStampedModel
 
 
+class BackupSettings(models.Model):
+    key = models.CharField(max_length=16, default="global", unique=True, editable=False)
+    retention_max_versions = models.PositiveIntegerField(default=30)
+    retention_days = models.PositiveIntegerField(default=365)
+    max_retries = models.PositiveSmallIntegerField(default=2)
+    failure_notification_email = models.EmailField(blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        blank=True,
+        null=True,
+        related_name="updated_backup_settings",
+    )
+
+    class Meta:
+        verbose_name = "configuración de respaldos"
+        verbose_name_plural = "configuración de respaldos"
+
+    def __str__(self):
+        return "Configuración global de respaldos"
+
+
 class BackupPolicy(TimeStampedModel):
     name = models.CharField(max_length=150, unique=True)
     description = models.TextField(blank=True)

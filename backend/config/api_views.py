@@ -1,5 +1,10 @@
+from urllib.parse import urlsplit, urlunsplit
+
 from django.conf import settings
 from django.contrib.auth import authenticate, login, logout
+from django.contrib.auth import update_session_auth_hash
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import Count, Q
 from django.middleware.csrf import get_token
 from django.views.decorators.csrf import ensure_csrf_cookie
@@ -8,14 +13,17 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework import status
 
-from backups.models import BackupPolicy, BackupRun
+from backups.models import BackupPolicy, BackupRun, BackupSettings, ConfigVersion
+from backups.serializers import BackupSettingsSerializer
 from backups.services import (
     BackupWorkflowError,
     create_backup_run,
+    enforce_config_version_retention,
     queue_backup_run,
 )
-from backups.integrations import OxidizedClient
+from backups.integrations import OxidizedClient, OxidizedError
 from inventory.models import (
+    CredentialProfile,
     Device,
     DeviceModel,
     InstitutionalUnit,
@@ -23,6 +31,7 @@ from inventory.models import (
     Vendor,
 )
 from inventory.serializers import (
+    CredentialProfileSerializer,
     DeviceCreateSerializer,
     DeviceModelSerializer,
     InstitutionalUnitSerializer,
@@ -69,7 +78,20 @@ def _serialize_user(user):
         "can_add_devices": user.has_perm("inventory.add_device"),
         "can_change_devices": user.has_perm("inventory.change_device"),
         "catalog_permissions": catalog_permissions,
+        "can_view_credential_profiles": user.has_perm(
+            "inventory.view_credentialprofile"
+        ),
+        "can_add_credential_profiles": user.has_perm(
+            "inventory.add_credentialprofile"
+        ),
+        "can_change_credential_profiles": user.has_perm(
+            "inventory.change_credentialprofile"
+        ),
         "can_view_backups": user.has_perm("backups.view_backuppolicy"),
+        "can_view_backup_settings": user.has_perm("backups.view_backupsettings"),
+        "can_change_backup_settings": user.has_perm(
+            "backups.change_backupsettings"
+        ),
         "can_view_runs": user.has_perm("backups.view_backuprun"),
         "can_execute_backups": user.has_perm("backups.execute_backuprun"),
         "can_view_users": user.has_perm("accounts.view_user"),
@@ -107,6 +129,179 @@ def logout_view(request):
 @permission_classes([IsAuthenticated])
 def current_user(request):
     return Response(_serialize_user(request.user))
+
+
+def _safe_oxidized_base_url(value):
+    parts = urlsplit(value)
+    hostname = parts.hostname
+    if not hostname:
+        return "URL no válida"
+    if ":" in hostname:
+        hostname = f"[{hostname}]"
+    try:
+        port = parts.port
+    except ValueError:
+        port = None
+    netloc = f"{hostname}:{port}" if port is not None else hostname
+    return urlunsplit((parts.scheme, netloc, parts.path.rstrip("/"), "", ""))
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def configuration_overview(request):
+    return Response({"environment": settings.SIGRED_ENVIRONMENT})
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def oxidized_configuration(request):
+    if not request.user.has_perm("backups.view_backuppolicy"):
+        return Response(
+            {"detail": "No tienes permiso para consultar la configuración de respaldos."},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+    return Response(
+        {
+            "enabled": settings.OXIDIZED_ENABLED,
+            "base_url": _safe_oxidized_base_url(settings.OXIDIZED_BASE_URL),
+            "timeout_seconds": settings.OXIDIZED_TIMEOUT_SECONDS,
+        }
+    )
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def test_oxidized_connection(request):
+    if not request.user.has_perm("backups.execute_backuprun"):
+        return Response(
+            {"detail": "No tienes permiso para probar la conexión de respaldos."},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+    client = OxidizedClient(
+        settings.OXIDIZED_BASE_URL,
+        timeout=settings.OXIDIZED_TIMEOUT_SECONDS,
+    )
+    try:
+        nodes = client.list_nodes()
+    except OxidizedError as error:
+        return Response(
+            {"connected": False, "detail": str(error)},
+            status=status.HTTP_502_BAD_GATEWAY,
+        )
+    return Response({"connected": True, "node_count": len(nodes)})
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def change_own_password(request):
+    current_password = request.data.get("current_password")
+    new_password = request.data.get("new_password")
+    if not isinstance(current_password, str) or not current_password:
+        return Response(
+            {"current_password": "Ingresa tu contraseña actual."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    if not isinstance(new_password, str) or not new_password:
+        return Response(
+            {"new_password": "Ingresa una nueva contraseña."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    if not request.user.check_password(current_password):
+        return Response(
+            {"current_password": "La contraseña actual no es correcta."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    try:
+        validate_password(new_password, user=request.user)
+    except DjangoValidationError as error:
+        return Response(
+            {"new_password": error.messages},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    request.user.set_password(new_password)
+    request.user.save(update_fields=["password"])
+    update_session_auth_hash(request, request.user)
+    return Response({"detail": "Contraseña actualizada correctamente."})
+
+
+@api_view(["GET", "POST"])
+@permission_classes([IsAuthenticated])
+def credential_profile_list_create(request):
+    if request.method == "GET":
+        if not request.user.has_perm("inventory.view_credentialprofile"):
+            return Response(
+                {"detail": "No tienes permiso para consultar perfiles de credenciales."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        profiles = CredentialProfile.objects.order_by("name")
+        return Response(
+            {"profiles": CredentialProfileSerializer(profiles, many=True).data}
+        )
+    if not request.user.has_perm("inventory.add_credentialprofile"):
+        return Response(
+            {"detail": "No tienes permiso para crear perfiles de credenciales."},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+    serializer = CredentialProfileSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    serializer.save()
+    return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+
+@api_view(["PATCH"])
+@permission_classes([IsAuthenticated])
+def credential_profile_update(request, profile_id):
+    if not request.user.has_perm("inventory.change_credentialprofile"):
+        return Response(
+            {"detail": "No tienes permiso para modificar perfiles de credenciales."},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+    try:
+        profile = CredentialProfile.objects.get(pk=profile_id)
+    except CredentialProfile.DoesNotExist:
+        return Response(
+            {"detail": "Perfil de credenciales no encontrado."},
+            status=status.HTTP_404_NOT_FOUND,
+        )
+    serializer = CredentialProfileSerializer(profile, data=request.data, partial=True)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    serializer.save()
+    return Response(serializer.data)
+
+
+@api_view(["GET", "PATCH"])
+@permission_classes([IsAuthenticated])
+def backup_settings(request):
+    if request.method == "GET":
+        if not request.user.has_perm("backups.view_backupsettings"):
+            return Response(
+                {"detail": "No tienes permiso para consultar la configuración de respaldos."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+    elif not request.user.has_perm("backups.change_backupsettings"):
+        return Response(
+            {"detail": "No tienes permiso para modificar la configuración de respaldos."},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+
+    record, _ = BackupSettings.objects.get_or_create(key="global")
+    if request.method == "GET":
+        return Response(BackupSettingsSerializer(record).data)
+
+    serializer = BackupSettingsSerializer(record, data=request.data, partial=True)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    retention_changed = any(
+        serializer.validated_data.get(field, getattr(record, field))
+        != getattr(record, field)
+        for field in ("retention_max_versions", "retention_days")
+    )
+    record = serializer.save(updated_by=request.user)
+    if retention_changed:
+        enforce_config_version_retention(settings_record=record)
+    return Response(BackupSettingsSerializer(record).data)
 
 
 @api_view(["GET"])

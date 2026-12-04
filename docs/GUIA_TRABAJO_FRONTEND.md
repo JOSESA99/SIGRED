@@ -57,7 +57,12 @@ Secuencia jerárquica clara y editable:
 4. **Comparación (Diff):** Vista lado a lado o unificada para comparar cambios entre dos versiones de configuración.
 5. **Planes de recuperación supervisada:** Flujo para preparar, aprobar y registrar recuperaciones (respetando permisos diferenciados).
 
-### D. Administración y Auditoría
+### D. Configuración
+* Mostrar el estado y parámetros no secretos de Oxidized, con una prueba de conexión ejecutada desde el backend.
+* Administrar perfiles de credenciales mediante referencias seguras; nunca mostrar ni almacenar contraseñas en texto plano.
+* Mantener parámetros globales de retención y respaldo, el entorno de ejecución y el cambio de contraseña del usuario autenticado.
+
+### E. Administración y Auditoría
 * Gestión básica de usuarios, grupos funcionales y permisos recibidos desde Django.
 * Los cinco roles iniciales de SIGRED son protegidos; solo se pueden eliminar roles personalizados sin usuarios asignados. La API debe hacer cumplir esta restricción, además de reflejarla en la interfaz.
 * Registro de auditoría de acciones relevantes (quién ejecutó un respaldo, quién aprobó una recuperación).

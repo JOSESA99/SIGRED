@@ -4,6 +4,7 @@ from rest_framework import serializers
 from .models import (
     Device,
     DeviceModel,
+    CredentialProfile,
     InstitutionalUnit,
     Location,
     Vendor,
@@ -144,3 +145,20 @@ class DeviceCreateSerializer(FullCleanModelSerializer):
             "description",
             "is_demo",
         )
+
+
+class CredentialProfileSerializer(FullCleanModelSerializer):
+    class Meta:
+        model = CredentialProfile
+        fields = (
+            "id",
+            "name",
+            "purpose",
+            "auth_type",
+            "storage_reference",
+            "is_active",
+            "notes",
+            "created_at",
+            "updated_at",
+        )
+        read_only_fields = ("id", "created_at", "updated_at")

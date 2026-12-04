@@ -6,13 +6,21 @@ from django.test import SimpleTestCase, override_settings
 from rest_framework.test import APIRequestFactory
 from rest_framework.test import force_authenticate
 
+from inventory.serializers import CredentialProfileSerializer
+
 from .api_views import (
+    _safe_oxidized_base_url,
+    backup_settings,
+    change_own_password,
+    configuration_overview,
     create_policy_run,
+    oxidized_configuration,
     inventory_catalog_save,
     inventory_device_list_create,
     inventory_device_options,
     inventory_device_update,
     login_view,
+    test_oxidized_connection as test_oxidized_connection_view,
 )
 
 
@@ -247,3 +255,147 @@ class InventoryWriteApiTests(SimpleTestCase):
         response = inventory_catalog_save(request, catalog_type="units")
 
         self.assertEqual(response.status_code, 403)
+
+
+class ConfigurationApiTests(SimpleTestCase):
+    def setUp(self):
+        self.factory = APIRequestFactory()
+
+    def test_oxidized_url_removes_credentials_query_and_fragment(self):
+        safe_url = _safe_oxidized_base_url(
+            "https://operator:private@oxidized.example:8888/api/"
+            "?token=private#node"
+        )
+
+        self.assertEqual(safe_url, "https://oxidized.example:8888/api")
+
+    @override_settings(SIGRED_ENVIRONMENT="DEMO")
+    def test_configuration_overview_reports_environment(self):
+        user = SimpleNamespace(is_authenticated=True)
+        request = self.factory.get("/api/configuration/overview/")
+        force_authenticate(request, user=user)
+
+        response = configuration_overview(request)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data, {"environment": "DEMO"})
+
+    @override_settings(
+        OXIDIZED_ENABLED=True,
+        OXIDIZED_BASE_URL="http://operator:private@oxidized.example:8888/",
+        OXIDIZED_TIMEOUT_SECONDS=12,
+    )
+    def test_oxidized_configuration_returns_sanitized_settings(self):
+        user = SimpleNamespace(
+            is_authenticated=True,
+            has_perm=lambda permission: permission == "backups.view_backuppolicy",
+        )
+        request = self.factory.get("/api/configuration/oxidized/")
+        force_authenticate(request, user=user)
+
+        response = oxidized_configuration(request)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.data,
+            {
+                "enabled": True,
+                "base_url": "http://oxidized.example:8888",
+                "timeout_seconds": 12,
+            },
+        )
+
+    def test_oxidized_connection_requires_execute_permission(self):
+        user = SimpleNamespace(
+            is_authenticated=True,
+            has_perm=lambda permission: False,
+        )
+        request = self.factory.post("/api/configuration/oxidized/test/")
+        force_authenticate(request, user=user)
+
+        with patch("config.api_views.OxidizedClient") as client_class:
+            response = test_oxidized_connection_view(request)
+
+        self.assertEqual(response.status_code, 403)
+        client_class.assert_not_called()
+
+    def test_oxidized_connection_returns_node_count(self):
+        user = SimpleNamespace(
+            is_authenticated=True,
+            has_perm=lambda permission: permission == "backups.execute_backuprun",
+        )
+        request = self.factory.post("/api/configuration/oxidized/test/")
+        force_authenticate(request, user=user)
+
+        with patch("config.api_views.OxidizedClient") as client_class:
+            client_class.return_value.list_nodes.return_value = ["router-1", "switch-1"]
+            response = test_oxidized_connection_view(request)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data, {"connected": True, "node_count": 2})
+
+    def test_backup_settings_update_applies_retention_when_limits_change(self):
+        user = SimpleNamespace(
+            is_authenticated=True,
+            has_perm=lambda permission: permission == "backups.change_backupsettings",
+        )
+        request = self.factory.patch(
+            "/api/configuration/backup-settings/",
+            {"retention_max_versions": 20},
+            format="json",
+        )
+        force_authenticate(request, user=user)
+        record = SimpleNamespace(retention_max_versions=30, retention_days=365)
+        serializer = Mock()
+        serializer.is_valid.return_value = True
+        serializer.validated_data = {"retention_max_versions": 20}
+        serializer.save.return_value = record
+        serializer.data = {"retention_max_versions": 20}
+
+        with (
+            patch(
+                "config.api_views.BackupSettings.objects.get_or_create",
+                return_value=(record, False),
+            ),
+            patch("config.api_views.BackupSettingsSerializer", return_value=serializer),
+            patch("config.api_views.enforce_config_version_retention") as enforce_retention,
+        ):
+            response = backup_settings(request)
+
+        self.assertEqual(response.status_code, 200)
+        serializer.save.assert_called_once_with(updated_by=user)
+        enforce_retention.assert_called_once_with(settings_record=record)
+
+    def test_credential_profile_serializer_does_not_expose_secret_fields(self):
+        serializer = CredentialProfileSerializer()
+
+        self.assertNotIn("password", serializer.fields)
+        self.assertNotIn("secret", serializer.fields)
+        self.assertIn("storage_reference", serializer.fields)
+
+    @patch("config.api_views.update_session_auth_hash")
+    @patch("config.api_views.validate_password")
+    def test_user_can_change_own_password(self, validate_password, update_session_auth_hash):
+        user = SimpleNamespace(
+            is_authenticated=True,
+            check_password=lambda value: value == "current",
+            set_password=Mock(),
+            save=Mock(),
+        )
+        request = self.factory.post(
+            "/api/auth/change-password/",
+            {"current_password": "current", "new_password": "new-strong-password"},
+            format="json",
+        )
+        force_authenticate(request, user=user)
+
+        response = change_own_password(request)
+
+        self.assertEqual(response.status_code, 200)
+        user.set_password.assert_called_once_with("new-strong-password")
+        user.save.assert_called_once_with(update_fields=["password"])
+        validate_password.assert_called_once_with("new-strong-password", user=user)
+        update_session_auth_hash.assert_called_once()
+        session_request, session_user = update_session_auth_hash.call_args.args
+        self.assertIs(session_request.user, user)
+        self.assertIs(session_user, user)

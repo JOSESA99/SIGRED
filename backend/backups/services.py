@@ -1,4 +1,5 @@
 import hashlib
+from datetime import timedelta
 
 from django.db import transaction
 from django.utils import timezone
@@ -6,7 +7,7 @@ from django.utils import timezone
 from inventory.models import DeviceCapability, ExternalIdentifier
 
 from .integrations import OxidizedError
-from .models import BackupAttempt, BackupRun, ConfigVersion
+from .models import BackupAttempt, BackupRun, BackupSettings, ConfigVersion
 
 
 class BackupWorkflowError(Exception):
@@ -137,6 +138,7 @@ def simulate_backup_run(run):
     run.status = BackupRun.Status.RUNNING
     run.started_at = started_at
     run.save(update_fields=["status", "started_at"])
+    retention_settings = BackupSettings.objects.get_or_create(key="global")[0]
 
     for attempt in attempts:
         content_description = (
@@ -160,6 +162,10 @@ def simulate_backup_run(run):
                     "una configuración real."
                 ),
             },
+        )
+        enforce_config_version_retention(
+            device_id=attempt.device_id,
+            settings_record=retention_settings,
         )
         attempt.status = BackupAttempt.Status.SUCCESS
         attempt.started_at = started_at
@@ -185,6 +191,32 @@ def simulate_backup_run(run):
     )
     run.save(update_fields=["status", "finished_at", "summary"])
     return run
+
+
+def enforce_config_version_retention(device_id=None, settings_record=None):
+    settings_record = settings_record or BackupSettings.objects.get_or_create(
+        key="global"
+    )[0]
+    versions = ConfigVersion.objects.all()
+    if device_id is not None:
+        versions = versions.filter(device_id=device_id)
+
+    cutoff = timezone.now() - timedelta(days=settings_record.retention_days)
+    versions.filter(collected_at__lt=cutoff).delete()
+
+    device_ids = (
+        [device_id]
+        if device_id is not None
+        else versions.values_list("device_id", flat=True).distinct()
+    )
+    for current_device_id in device_ids:
+        excess_ids = list(
+            versions.filter(device_id=current_device_id)
+            .order_by("-collected_at", "-pk")
+            .values_list("pk", flat=True)[settings_record.retention_max_versions :]
+        )
+        if excess_ids:
+            versions.filter(pk__in=excess_ids).delete()
 
 
 def _validate_device_for_oxidized(device):
