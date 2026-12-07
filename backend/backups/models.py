@@ -83,6 +83,8 @@ class BackupPolicyDevice(TimeStampedModel):
         super().clean()
         if not self.enabled or not self.device_id:
             return
+        if self.device.is_demo:
+            return
 
         supports_backup = DeviceCapability.objects.filter(
             device_id=self.device_id,

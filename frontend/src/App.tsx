@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import {
   Boxes,
@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronRight,
   Eye,
+  EyeOff,
   History,
   LayoutDashboard,
   LogOut,
@@ -39,6 +40,8 @@ type User = {
   can_manage_catalogs?: boolean
   catalog_permissions?: Partial<Record<CatalogKind, { can_add: boolean; can_change: boolean }>>
   can_view_backups: boolean
+  can_add_backuppolicy: boolean
+  can_change_backuppolicy: boolean
   can_view_runs: boolean
   can_execute_backups: boolean
   can_view_users: boolean
@@ -48,7 +51,6 @@ type User = {
   can_add_roles: boolean
   can_change_roles: boolean
   can_delete_roles: boolean
-  can_manage_direct_permissions: boolean
   can_view_credential_profiles: boolean
   can_add_credential_profiles: boolean
   can_change_credential_profiles: boolean
@@ -70,7 +72,6 @@ type ManagedUser = {
   is_superuser: boolean
   last_login: string | null
   groups: { id: number; name: string }[]
-  direct_permission_ids: number[]
 }
 
 type ManagedRole = {
@@ -236,6 +237,23 @@ type DeviceFormValues = {
   is_demo: boolean
 }
 
+type BackupSchedule = {
+  id?: number
+  frequency: string
+  cron_expression: string
+  timezone: string
+  next_run_at: string | null
+  is_active: boolean
+}
+
+type BackupDeviceOption = {
+  id: number
+  name: string
+  hostname: string
+  status: string
+  is_demo: boolean
+}
+
 type Policy = {
   id: number
   name: string
@@ -245,6 +263,11 @@ type Policy = {
   default_timeout_seconds: number
   assignment_count: number
   run_count: number
+  device_ids: number[]
+  devices: { id: number; name: string; is_demo: boolean; enabled: boolean }[]
+  is_demo: boolean
+  has_demo_devices: boolean
+  schedules: BackupSchedule[]
 }
 
 type BackupRun = {
@@ -257,14 +280,41 @@ type BackupRun = {
   created_at: string
   started_at: string | null
   finished_at: string | null
+  is_demo: boolean
   attempts: {
     id: number
     device_id: number
     device_name: string
+    is_demo: boolean
     status: string
+    attempt_number: number
+    started_at: string | null
+    finished_at: string | null
     error_code: string
     error_message: string
+    oxidized_node_ref: string
+    oxidized_version_ref: string
   }[]
+}
+
+type BackupScheduleFormValue = Omit<BackupSchedule, 'next_run_at'> & { next_run_at: string }
+
+type BackupPolicyFormValues = {
+  name: string
+  description: string
+  is_active: boolean
+  default_retry_count: number
+  default_timeout_seconds: number
+  device_ids: number[]
+  schedules: BackupScheduleFormValue[]
+}
+
+const backupFrequencyLabels: Record<string, string> = {
+  manual: 'Manual',
+  daily: 'Diaria',
+  weekly: 'Semanal',
+  monthly: 'Mensual',
+  cron: 'Expresión cron',
 }
 
 const statusLabels: Record<string, string> = {
@@ -279,6 +329,7 @@ const statusLabels: Record<string, string> = {
   partial: 'Parcial',
   failed: 'Fallida',
   canceled: 'Cancelada',
+  skipped: 'Omitido',
   manual: 'Manual',
   scheduled: 'Programada',
   retry: 'Reintento',
@@ -402,9 +453,46 @@ function canEditCatalog(user: User, kind: CatalogKind) {
   return user.catalog_permissions?.[kind]?.can_change ?? user.can_manage_catalogs ?? false
 }
 
+function PasswordField({ id, label, value, onChange, autoComplete, visible, onToggle, required = false, wide = false }: {
+  id: string
+  label: string
+  value: string
+  onChange: (value: string) => void
+  autoComplete: 'current-password' | 'new-password'
+  visible: boolean
+  onToggle: () => void
+  required?: boolean
+  wide?: boolean
+}) {
+  return (
+    <div className={`password-field${wide ? ' wide-field' : ''}`}>
+      <label htmlFor={id}>{label}</label>
+      <div className="password-input-wrap">
+        <input
+          id={id}
+          className="password-control"
+          type={visible ? 'text' : 'password'}
+          autoComplete={autoComplete}
+          required={required}
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+        />
+        <button
+          className="password-visibility-toggle"
+          type="button"
+          aria-label={visible ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+          aria-pressed={visible}
+          onClick={onToggle}
+        >{visible ? <EyeOff size={17} aria-hidden="true" /> : <Eye size={17} aria-hidden="true" />}</button>
+      </div>
+    </div>
+  )
+}
+
 function Login({ onLogin, initialError }: { onLogin: (user: User) => void; initialError: string }) {
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
+  const [passwordVisible, setPasswordVisible] = useState(false)
   const [error, setError] = useState(initialError)
   const [loading, setLoading] = useState(false)
   const [csrfReady, setCsrfReady] = useState(false)
@@ -441,15 +529,22 @@ function Login({ onLogin, initialError }: { onLogin: (user: User) => void; initi
   return (
     <main className="login-page">
       <section className="login-card">
-        <div className="brand-mark"><Network size={28} /></div>
+        <img className="login-logo" src={sigredLogo} alt="Isotipo SIGRED" />
         <p className="eyebrow">UNSM - OTI</p>
         <h1>SIGRED</h1>
         <p className="login-subtitle">Sistema de Gestión de Red</p>
         <form onSubmit={submit}>
           <label htmlFor="username">Usuario</label>
           <input id="username" value={username} onChange={(event) => setUsername(event.target.value)} autoComplete="username" />
-          <label htmlFor="password">Contraseña</label>
-          <input id="password" type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" />
+          <PasswordField
+            id="login-password"
+            label="Contraseña"
+            value={password}
+            onChange={setPassword}
+            autoComplete="current-password"
+            visible={passwordVisible}
+            onToggle={() => setPasswordVisible((visible) => !visible)}
+          />
           {error && <p className="form-error">{error}</p>}
           <button className="primary-button" type="submit" disabled={loading || !csrfReady}>
             {loading ? 'Ingresando...' : csrfReady ? 'Iniciar sesión' : 'Conectando...'}
@@ -469,8 +564,14 @@ function AppShell({ user, theme, onToggleTheme, onLogout }: {
   const [section, setSection] = useState<'overview' | 'inventory' | 'backups' | 'administration' | 'settings'>('overview')
   const [inventoryView, setInventoryView] = useState<InventoryView>('devices')
   const [adminView, setAdminView] = useState<'users' | 'roles'>(user.can_view_users ? 'users' : 'roles')
+  const [backupView, setBackupView] = useState<'policies' | 'runs'>(
+    user.can_view_backups ? 'policies' : 'runs',
+  )
   const [inventoryMenuOpen, setInventoryMenuOpen] = useState(false)
   const [securityMenuOpen, setSecurityMenuOpen] = useState(false)
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false)
+  const [showProfileModal, setShowProfileModal] = useState(false)
+  const profileMenuRef = useRef<HTMLDivElement>(null)
   const [search, setSearch] = useState('')
   const [devices, setDevices] = useState<InventoryDevice[]>([])
   const [deviceFilters, setDeviceFilters] = useState({
@@ -483,6 +584,7 @@ function AppShell({ user, theme, onToggleTheme, onLogout }: {
   })
   const [policies, setPolicies] = useState<Policy[]>([])
   const [runs, setRuns] = useState<BackupRun[]>([])
+  const [backupDevices, setBackupDevices] = useState<BackupDeviceOption[]>([])
   const [totals, setTotals] = useState({ total: 0, active: 0, demo: 0 })
   const [loading, setLoading] = useState(true)
   const [busyPolicy, setBusyPolicy] = useState<number | null>(null)
@@ -493,8 +595,29 @@ function AppShell({ user, theme, onToggleTheme, onLogout }: {
   const [editingDevice, setEditingDevice] = useState<InventoryDevice | null>(null)
   const [selectedDevice, setSelectedDevice] = useState<InventoryDevice | null>(null)
   const [catalogForm, setCatalogForm] = useState<{ kind: CatalogKind; record?: CatalogRecord } | null>(null)
+  const [policyForm, setPolicyForm] = useState<Policy | 'new' | null>(null)
+  const [policyFormError, setPolicyFormError] = useState('')
+  const [selectedRun, setSelectedRun] = useState<BackupRun | null>(null)
   const [savingDevice, setSavingDevice] = useState(false)
   const [error, setError] = useState('')
+
+  useEffect(() => {
+    if (!profileMenuOpen) return
+    function closeMenuOnOutsideClick(event: PointerEvent) {
+      if (event.target instanceof Node && !profileMenuRef.current?.contains(event.target)) {
+        setProfileMenuOpen(false)
+      }
+    }
+    function closeMenuOnEscape(event: KeyboardEvent) {
+      if (event.key === 'Escape') setProfileMenuOpen(false)
+    }
+    document.addEventListener('pointerdown', closeMenuOnOutsideClick)
+    document.addEventListener('keydown', closeMenuOnEscape)
+    return () => {
+      document.removeEventListener('pointerdown', closeMenuOnOutsideClick)
+      document.removeEventListener('keydown', closeMenuOnEscape)
+    }
+  }, [profileMenuOpen])
 
   useEffect(() => {
     let cancelled = false
@@ -502,7 +625,7 @@ function AppShell({ user, theme, onToggleTheme, onLogout }: {
       setLoading(true)
       setError('')
       try {
-        const [inventory, deviceData, policyData, runData] = await Promise.all([
+        const [inventory, deviceData, policyData, runData, backupDeviceData] = await Promise.all([
           user.can_view_inventory
             ? api<{ totals: typeof totals }>('/api/inventory/summary/')
             : Promise.resolve({ totals: { total: 0, active: 0, demo: 0 } }),
@@ -515,12 +638,16 @@ function AppShell({ user, theme, onToggleTheme, onLogout }: {
           user.can_view_runs
             ? api<{ runs: BackupRun[] }>('/api/backups/runs/')
             : Promise.resolve({ runs: [] }),
+          user.can_view_backups
+            ? api<{ devices: BackupDeviceOption[] }>('/api/backups/devices/')
+            : Promise.resolve({ devices: [] }),
         ])
         if (!cancelled) {
           setTotals(inventory.totals)
           setDevices(deviceData.devices)
           setPolicies(policyData.policies)
           setRuns(runData.runs)
+          setBackupDevices(backupDeviceData.devices)
         }
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : 'No se pudieron cargar los datos.')
@@ -590,17 +717,74 @@ function AppShell({ user, theme, onToggleTheme, onLogout }: {
   }
 
   async function triggerPolicy(policyId: number) {
-    if (!window.confirm('¿Solicitar a Oxidized una captura para los dispositivos habilitados de esta política?')) return
+    const policy = policies.find((item) => item.id === policyId)
+    if (!policy) return
+    const simulation = policy.is_demo
+    if (simulation) {
+      if (!window.confirm('Esta política solo tiene dispositivos DEMO. ¿Crear una ejecución simulada? No se contactará a Oxidized ni a equipos reales.')) return
+    } else if (!window.confirm('¿Solicitar a Oxidized una captura para los dispositivos habilitados de esta política?')) {
+      return
+    }
     setBusyPolicy(policyId)
     setError('')
     try {
-      const result = await api<{ run: BackupRun }>(`/api/backups/policies/${policyId}/runs/`, { method: 'POST' })
-      setRuns((current) => [result.run, ...current.filter((run) => run.id !== result.run.id)].slice(0, 20))
+      const result = await api<{ run: BackupRun }>(`/api/backups/policies/${policyId}/runs/`, {
+        method: 'POST',
+        body: JSON.stringify({ mode: simulation ? 'simulation' : 'manual' }),
+      })
+      setRuns((current) => [result.run, ...current.filter((run) => run.id !== result.run.id)].slice(0, 100))
       setPolicies((current) => current.map((policy) => policy.id === policyId ? { ...policy, run_count: policy.run_count + 1 } : policy))
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo solicitar la captura.')
     } finally {
       setBusyPolicy(null)
+    }
+  }
+
+  async function saveBackupPolicy(values: BackupPolicyFormValues, policyId?: number) {
+    setSavingDevice(true)
+    setPolicyFormError('')
+    setError('')
+    try {
+      const result = await api<{ policy: Policy }>(
+        `/api/backups/policies/${policyId ? `${policyId}/` : ''}`,
+        {
+          method: policyId ? 'PATCH' : 'POST',
+          body: JSON.stringify({
+            ...values,
+            schedules: values.schedules.map((schedule) => ({
+              ...schedule,
+              next_run_at: schedule.next_run_at
+                ? new Date(schedule.next_run_at).toISOString()
+                : null,
+            })),
+          }),
+        },
+      )
+      setPolicies((current) => policyId
+        ? current.map((policy) => policy.id === policyId ? result.policy : policy)
+        : [...current, result.policy].sort((a, b) => a.name.localeCompare(b.name)))
+      setPolicyForm(null)
+    } catch (err) {
+      setPolicyFormError(err instanceof Error ? err.message : 'No se pudo guardar la política.')
+    } finally {
+      setSavingDevice(false)
+    }
+  }
+
+  async function setPolicyActive(policy: Policy) {
+    setSavingDevice(true)
+    setError('')
+    try {
+      const result = await api<{ policy: Policy }>(`/api/backups/policies/${policy.id}/`, {
+        method: 'PATCH',
+        body: JSON.stringify({ is_active: !policy.is_active }),
+      })
+      setPolicies((current) => current.map((item) => item.id === policy.id ? result.policy : item))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo cambiar el estado de la política.')
+    } finally {
+      setSavingDevice(false)
     }
   }
 
@@ -770,8 +954,7 @@ function AppShell({ user, theme, onToggleTheme, onLogout }: {
               >{view.label}</button>)}
             </div>
           </div>}
-          <button className={section === 'backups' ? 'active' : ''} onClick={() => setSection('backups')} disabled={!user.can_view_backups}><History size={19} />Respaldos</button>
-          <button className={section === 'settings' ? 'active' : ''} onClick={() => setSection('settings')}><Settings size={19} />Configuración</button>
+          <button className={section === 'backups' ? 'active' : ''} onClick={() => setSection('backups')} disabled={!user.can_view_backups && !user.can_view_runs}><History size={19} />Respaldos</button>
           {(user.can_view_users || user.can_view_roles) && <div className="sidebar-menu-group">
             <button
               className={`sidebar-group-toggle ${section === 'administration' ? 'active' : ''}`}
@@ -800,6 +983,7 @@ function AppShell({ user, theme, onToggleTheme, onLogout }: {
           </div>}
         </nav>
         <div className="sidebar-footer">
+          <button className={section === 'settings' ? 'active' : ''} onClick={() => setSection('settings')}><Settings size={19} />Configuración</button>
           <button onClick={logout}><LogOut size={19} />Cerrar sesión</button>
         </div>
       </aside>
@@ -816,7 +1000,31 @@ function AppShell({ user, theme, onToggleTheme, onLogout }: {
               title={theme === 'dark' ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
               aria-pressed={theme === 'dark'}
             >{theme === 'dark' ? <Sun size={19} aria-hidden="true" /> : <Moon size={19} aria-hidden="true" />}</button>
-            <div className="user-chip"><div className="avatar">{(user.first_name || user.username).charAt(0).toUpperCase()}</div><div><strong>{user.first_name || user.username}</strong><span>{user.is_superuser ? 'Administrador' : 'Usuario'}</span></div></div>
+            <div className="user-menu" ref={profileMenuRef}>
+              <button
+                className="user-chip user-menu-trigger"
+                type="button"
+                aria-label={`Abrir perfil de ${user.first_name || user.username}`}
+                aria-expanded={profileMenuOpen}
+                aria-controls="profile-menu"
+                onClick={() => setProfileMenuOpen((open) => !open)}
+              >
+                <div className="avatar">{(user.first_name || user.username).charAt(0).toUpperCase()}</div>
+                <div><strong>{user.first_name || user.username}</strong><span>{user.is_superuser ? 'Administrador' : 'Usuario'}</span></div>
+                <ChevronDown className="user-menu-chevron" size={15} aria-hidden="true" />
+              </button>
+              {profileMenuOpen && <div className="user-menu-popover" id="profile-menu">
+                <div className="user-menu-meta"><strong>{user.first_name || user.username}</strong><span>{user.username}</span></div>
+                <button
+                  type="button"
+                  className="user-menu-item"
+                  onClick={() => {
+                    setProfileMenuOpen(false)
+                    setShowProfileModal(true)
+                  }}
+                ><Users size={17} aria-hidden="true" /><span>Mi perfil / Cambiar contraseña</span></button>
+              </div>}
+            </div>
           </div>
         </header>
 
@@ -902,13 +1110,26 @@ function AppShell({ user, theme, onToggleTheme, onLogout }: {
                       />
                       : <div className="loading">Cargando catálogo...</div>}
               </section>}
-              {section === 'backups' && <section className="panel full-panel">
-                <div className="panel-heading"><div><p className="eyebrow">Respaldos</p><h1>Políticas y ejecuciones</h1></div></div>
-                {!user.oxidized_enabled && <div className="info-banner">Integración con Oxidized desactivada. No se enviarán solicitudes hasta autorizar y habilitar la prueba.</div>}
-                <div className="pilot-notice">Antes de una prueba real, confirma autorización de OTI, dispositivo piloto, protocolo de solo lectura y credenciales con privilegio mínimo. Los dispositivos demo no se pueden enviar a Oxidized.</div>
-                <div className="policy-grid">{policies.map((policy) => <article className="policy-card" key={policy.id}><div className="policy-title"><h3>{policy.name}</h3><span className={policy.is_active ? 'status success' : 'status'}>{policy.is_active ? 'Activa' : 'Inactiva'}</span></div><p>{policy.description || 'Sin descripción'}</p><div className="policy-meta"><span>{policy.assignment_count} dispositivos</span><span>{policy.run_count} ejecuciones</span></div><button className="queue-button" onClick={() => triggerPolicy(policy.id)} disabled={!user.can_execute_backups || !user.oxidized_enabled || !policy.is_active || busyPolicy !== null}>{busyPolicy === policy.id ? 'Enviando...' : user.can_execute_backups ? 'Solicitar captura' : 'Sin permiso de ejecución'}</button></article>)}</div>
-                <div className="run-history"><div className="panel-heading"><div><p className="eyebrow">Actividad reciente</p><h2>Historial de ejecuciones</h2></div></div>{runs.length ? <div className="run-list">{runs.map((run) => <article className="run-row" key={run.id}><div><strong>{run.policy_name}</strong><span>#{run.id} · {new Date(run.created_at).toLocaleString('es-PE')}</span><small>{run.summary}</small>{run.attempts.map((attempt) => <small key={attempt.id}>{attempt.device_name}: {statusLabels[attempt.status] || attempt.status}{attempt.error_message ? ` - ${attempt.error_message}` : ''}</small>)}</div><span className={`status ${run.status === 'success' ? 'success' : ''}`}>{statusLabels[run.status] || run.status}</span></article>)}</div> : <div className="empty-state"><History size={28} /><p>Aún no hay ejecuciones registradas.</p></div>}</div>
-              </section>}
+              {section === 'backups' && <BackupPanel
+                view={backupView}
+                onViewChange={setBackupView}
+                policies={policies}
+                runs={runs}
+                search={search}
+                canViewPolicies={user.can_view_backups}
+                canViewRuns={user.can_view_runs}
+                canAddPolicy={user.can_add_backuppolicy}
+                canChangePolicy={user.can_change_backuppolicy}
+                canExecute={user.can_execute_backups}
+                oxidizedEnabled={user.oxidized_enabled}
+                busyPolicy={busyPolicy}
+                saving={savingDevice}
+                onAddPolicy={() => { setPolicyFormError(''); setPolicyForm('new') }}
+                onEditPolicy={(policy) => { setPolicyFormError(''); setPolicyForm(policy) }}
+                onSetPolicyActive={(policy) => void setPolicyActive(policy)}
+                onRunPolicy={(policyId) => void triggerPolicy(policyId)}
+                onViewRun={setSelectedRun}
+              />}
               {section === 'administration' && <AdministrationPanel key={adminView} user={user} search={search} view={adminView} />}
               {section === 'settings' && <ConfigurationPanel user={user} search={search} />}
             </>
@@ -925,6 +1146,303 @@ function AppShell({ user, theme, onToggleTheme, onLogout }: {
         onClose={() => setSelectedDevice(null)}
         onEdit={(device) => { setSelectedDevice(null); void openDeviceForm(device) }}
       />}
+      {policyForm && <BackupPolicyForm
+        key={policyForm === 'new' ? 'new-policy' : `policy-${policyForm.id}`}
+        policy={policyForm === 'new' ? undefined : policyForm}
+        devices={backupDevices}
+        saving={savingDevice}
+        error={policyFormError}
+        onCancel={() => setPolicyForm(null)}
+        onSubmit={saveBackupPolicy}
+      />}
+      {selectedRun && <BackupRunDetails run={selectedRun} onClose={() => setSelectedRun(null)} />}
+      {showProfileModal && <ProfilePasswordModal user={user} onClose={() => setShowProfileModal(false)} />}
+    </div>
+  )
+}
+
+function BackupPanel({ view, onViewChange, policies, runs, search, canViewPolicies, canViewRuns, canAddPolicy, canChangePolicy, canExecute, oxidizedEnabled, busyPolicy, saving, onAddPolicy, onEditPolicy, onSetPolicyActive, onRunPolicy, onViewRun }: {
+  view: 'policies' | 'runs'
+  onViewChange: (view: 'policies' | 'runs') => void
+  policies: Policy[]
+  runs: BackupRun[]
+  search: string
+  canViewPolicies: boolean
+  canViewRuns: boolean
+  canAddPolicy: boolean
+  canChangePolicy: boolean
+  canExecute: boolean
+  oxidizedEnabled: boolean
+  busyPolicy: number | null
+  saving: boolean
+  onAddPolicy: () => void
+  onEditPolicy: (policy: Policy) => void
+  onSetPolicyActive: (policy: Policy) => void
+  onRunPolicy: (policyId: number) => void
+  onViewRun: (run: BackupRun) => void
+}) {
+  const searchValue = search.trim().toLowerCase()
+  const visiblePolicies = policies.filter((policy) =>
+    `${policy.name} ${policy.description}`.toLowerCase().includes(searchValue),
+  )
+  const visibleRuns = runs.filter((run) =>
+    `${run.policy_name} ${run.summary} ${run.trigger_type} ${run.status}`
+      .toLowerCase()
+      .includes(searchValue)
+    || run.attempts.some((attempt) =>
+      `${attempt.device_name} ${attempt.error_message} ${attempt.error_code}`
+        .toLowerCase()
+        .includes(searchValue),
+    ),
+  )
+
+  return (
+    <section className="panel full-panel backup-panel">
+      <div className="panel-heading">
+        <div><p className="eyebrow">Respaldos</p><h1>Políticas y ejecuciones</h1></div>
+        {view === 'policies' && canViewPolicies && canAddPolicy && <button className="add-device-button" type="button" onClick={onAddPolicy}><Plus size={17} />Agregar política</button>}
+      </div>
+      {(canViewPolicies && canViewRuns) && <nav className="backup-tabs" aria-label="Vistas de respaldos">
+        <button type="button" className={view === 'policies' ? 'active' : ''} aria-current={view === 'policies' ? 'page' : undefined} onClick={() => onViewChange('policies')}>Políticas</button>
+        <button type="button" className={view === 'runs' ? 'active' : ''} aria-current={view === 'runs' ? 'page' : undefined} onClick={() => onViewChange('runs')}>Ejecuciones</button>
+      </nav>}
+      {!oxidizedEnabled && <div className="info-banner backup-notice">Oxidized está desactivado: no se enviarán ejecuciones reales. Las políticas formadas solo por dispositivos DEMO pueden ejecutarse en modo simulado.</div>}
+      {view === 'policies' && canViewPolicies && <>
+        <div className="pilot-notice backup-notice">Las programaciones se guardan en SIGRED; la ejecución automática requiere un planificador aún no configurado. No asignes dispositivos DEMO a ejecuciones reales.</div>
+        {visiblePolicies.length
+          ? <div className="table-wrap backup-table-wrap">
+            <table className="backup-policy-table">
+              <thead><tr><th>Política</th><th>Dispositivos</th><th>Programación</th><th>Estado</th><th>Ejecuciones</th><th>Acciones</th></tr></thead>
+              <tbody>{visiblePolicies.map((policy) => {
+                const hasMixedDevices = policy.has_demo_devices && !policy.is_demo
+                const canSimulate = canExecute && policy.is_demo && policy.assignment_count > 0
+                const canRunReal = canExecute && oxidizedEnabled && !policy.has_demo_devices && policy.assignment_count > 0
+                return <tr key={policy.id}>
+                  <td className="backup-policy-name">
+                    <strong>{policy.name}</strong>
+                    <span>{policy.description || 'Sin descripción'}</span>
+                    {policy.is_demo && <span className="status demo">DEMO</span>}
+                    {hasMixedDevices && <span className="status warning">Contiene DEMO y equipos reales</span>}
+                  </td>
+                  <td>{policy.assignment_count}</td>
+                  <td>{policy.schedules.length
+                    ? policy.schedules.map((schedule) => <span className="schedule-label" key={schedule.id}>{backupFrequencyLabels[schedule.frequency] || schedule.frequency}{schedule.is_active ? '' : ' (inactiva)'}</span>)
+                    : <span className="settings-hint">Sin programación</span>}</td>
+                  <td><span className={`status ${policy.is_active ? 'success' : ''}`}>{policy.is_active ? 'Activa' : 'Inactiva'}</span></td>
+                  <td>{policy.run_count}</td>
+                  <td className="action-cell backup-actions">
+                    {canChangePolicy && <button className="table-action-button edit" type="button" onClick={() => onEditPolicy(policy)} disabled={saving}><Pencil size={15} aria-hidden="true" /><span>Editar</span></button>}
+                    {canChangePolicy && <button className={`table-action-button ${policy.is_active ? 'deactivate' : 'detail'}`} type="button" onClick={() => {
+                      const action = policy.is_active ? 'desactivar' : 'activar'
+                      if (window.confirm(`¿${action.charAt(0).toUpperCase()}${action.slice(1)} la política "${policy.name}"?`)) onSetPolicyActive(policy)
+                    }} disabled={saving}><span>{policy.is_active ? 'Desactivar' : 'Activar'}</span></button>}
+                    {canExecute && <button className="table-action-button detail" type="button" onClick={() => onRunPolicy(policy.id)} disabled={!policy.is_active || busyPolicy !== null || (!canRunReal && !canSimulate)} title={hasMixedDevices ? 'Separa los dispositivos DEMO de los reales antes de ejecutar.' : !policy.assignment_count ? 'Asigna al menos un dispositivo habilitado.' : !canRunReal && !canSimulate ? 'Oxidized no está disponible o faltan permisos.' : undefined}>
+                      <History size={15} aria-hidden="true" /><span>{busyPolicy === policy.id ? 'Ejecutando...' : policy.is_demo ? 'Simular' : 'Ejecutar'}</span>
+                    </button>}
+                    {hasMixedDevices && <span className="backup-action-hint">No se puede ejecutar una política mixta.</span>}
+                  </td>
+                </tr>
+              })}</tbody>
+            </table>
+          </div>
+          : <div className="empty-state"><Shield size={28} /><h3>No hay políticas para mostrar</h3><p>{searchValue ? 'Prueba con otro término de búsqueda.' : 'Agrega una política y asígnale dispositivos para iniciar.'}</p></div>}
+      </>}
+      {view === 'runs' && canViewRuns && <>
+        {visibleRuns.length
+          ? <div className="table-wrap backup-table-wrap">
+            <table className="backup-run-table">
+              <thead><tr><th>Fecha</th><th>Política</th><th>Origen</th><th>Dispositivos</th><th>Resultado</th><th>Detalle</th></tr></thead>
+              <tbody>{visibleRuns.map((run) => <tr key={run.id}>
+                <td>{new Date(run.created_at).toLocaleString('es-PE')}</td>
+                <td><strong>{run.policy_name}</strong>{run.is_demo && <span className="status demo run-demo-badge">DEMO</span>}</td>
+                <td>{run.trigger_type === 'manual' && run.is_demo ? 'Simulada' : statusLabels[run.trigger_type] || run.trigger_type}</td>
+                <td>{run.attempts.length}</td>
+                <td><span className={`status ${run.status === 'success' ? 'success' : run.status === 'failed' ? 'danger' : ''}`}>{statusLabels[run.status] || run.status}</span></td>
+                <td><button className="table-action-button detail" type="button" onClick={() => onViewRun(run)}><Eye size={15} aria-hidden="true" /><span>Ver intentos</span></button></td>
+              </tr>)}</tbody>
+            </table>
+          </div>
+          : <div className="empty-state"><History size={28} /><h3>No hay ejecuciones para mostrar</h3><p>{searchValue ? 'Prueba con otro término de búsqueda.' : 'Las ejecuciones aparecerán aquí al ejecutar o simular una política.'}</p></div>}
+      </>}
+    </section>
+  )
+}
+
+function localDateTimeValue(value: string | null | undefined) {
+  if (!value) return ''
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  date.setMinutes(date.getMinutes() - date.getTimezoneOffset())
+  return date.toISOString().slice(0, 16)
+}
+
+function BackupPolicyForm({ policy, devices, saving, error, onCancel, onSubmit }: {
+  policy?: Policy
+  devices: BackupDeviceOption[]
+  saving: boolean
+  error: string
+  onCancel: () => void
+  onSubmit: (values: BackupPolicyFormValues, policyId?: number) => Promise<void>
+}) {
+  const [values, setValues] = useState<BackupPolicyFormValues>(() => ({
+    name: policy?.name || '',
+    description: policy?.description || '',
+    is_active: policy?.is_active ?? true,
+    default_retry_count: policy?.default_retry_count ?? 2,
+    default_timeout_seconds: policy?.default_timeout_seconds ?? 120,
+    device_ids: policy?.device_ids || [],
+    schedules: (policy?.schedules.length ? policy.schedules : [{
+      frequency: 'manual',
+      cron_expression: '',
+      timezone: 'America/Lima',
+      next_run_at: null,
+      is_active: true,
+    }]).map((schedule) => ({
+      ...schedule,
+      next_run_at: localDateTimeValue(schedule.next_run_at),
+    })),
+  }))
+
+  function toggleDevice(deviceId: number) {
+    setValues((current) => ({
+      ...current,
+      device_ids: current.device_ids.includes(deviceId)
+        ? current.device_ids.filter((id) => id !== deviceId)
+        : [...current.device_ids, deviceId],
+    }))
+  }
+
+  function updateSchedule(index: number, patch: Partial<BackupScheduleFormValue>) {
+    setValues((current) => ({
+      ...current,
+      schedules: current.schedules.map((schedule, scheduleIndex) =>
+        scheduleIndex === index ? { ...schedule, ...patch } : schedule,
+      ),
+    }))
+  }
+
+  function submit(event: FormEvent) {
+    event.preventDefault()
+    void onSubmit(values, policy?.id)
+  }
+
+  return (
+    <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) onCancel() }}>
+      <section className="device-modal backup-policy-modal" role="dialog" aria-modal="true" aria-labelledby="backup-policy-title">
+        <div className="modal-heading">
+          <div><p className="eyebrow">Respaldos / políticas</p><h2 id="backup-policy-title">{policy ? 'Editar política' : 'Agregar política'}</h2></div>
+          <button className="icon-button" type="button" onClick={onCancel} disabled={saving} aria-label="Cerrar formulario">×</button>
+        </div>
+        <p className="form-notice">Las programaciones y reintentos quedan guardados, pero todavía no se ejecutan automáticamente. La simulación se limita a dispositivos DEMO.</p>
+        {error && <div className="error-banner" role="alert">{error}</div>}
+        <form className="device-form backup-policy-form" onSubmit={submit}>
+          <label className="wide-field">Nombre de la política
+            <input required maxLength={150} value={values.name} onChange={(event) => setValues((current) => ({ ...current, name: event.target.value }))} />
+          </label>
+          <label className="wide-field">Descripción
+            <textarea rows={2} value={values.description} onChange={(event) => setValues((current) => ({ ...current, description: event.target.value }))} />
+          </label>
+          <label>Reintentos configurados
+            <input type="number" min="0" max="32767" value={values.default_retry_count} onChange={(event) => setValues((current) => ({ ...current, default_retry_count: Number(event.target.value) }))} />
+          </label>
+          <label>Timeout (segundos)
+            <input type="number" min="1" value={values.default_timeout_seconds} onChange={(event) => setValues((current) => ({ ...current, default_timeout_seconds: Number(event.target.value) }))} />
+          </label>
+          <label className="demo-check wide-field"><input type="checkbox" checked={values.is_active} onChange={(event) => setValues((current) => ({ ...current, is_active: event.target.checked }))} />Política activa</label>
+
+          <fieldset className="wide-field backup-device-picker">
+            <legend>Dispositivos asignados</legend>
+            {devices.length
+              ? <div className="backup-device-list">{devices.map((device) => <label className="choice-item backup-device-choice" key={device.id}>
+                <input type="checkbox" checked={values.device_ids.includes(device.id)} onChange={() => toggleDevice(device.id)} />
+                <span><strong>{device.name}</strong>{device.hostname && <small>{device.hostname}</small>}</span>
+                {device.is_demo && <span className="status demo">DEMO</span>}
+                {device.status === 'retired' && <span className="status danger">Retirado</span>}
+              </label>)}</div>
+              : <p className="settings-hint">No hay dispositivos disponibles para asignar.</p>}
+          </fieldset>
+
+          <div className="wide-field backup-schedule-heading">
+            <div><strong>Programaciones</strong><span>Se conservan en SIGRED; el planificador todavía no las ejecuta.</span></div>
+            <button className="secondary-button" type="button" onClick={() => setValues((current) => ({
+              ...current,
+              schedules: [...current.schedules, {
+                frequency: 'manual',
+                cron_expression: '',
+                timezone: 'America/Lima',
+                next_run_at: '',
+                is_active: true,
+              }],
+            }))}>Agregar programación</button>
+          </div>
+          {values.schedules.map((schedule, index) => <fieldset className="wide-field backup-schedule-card" key={schedule.id ?? `new-${index}`}>
+            <legend>Programación {index + 1}</legend>
+            <button className="backup-schedule-remove" type="button" onClick={() => setValues((current) => ({
+              ...current,
+              schedules: current.schedules.filter((_, scheduleIndex) => scheduleIndex !== index),
+            }))} aria-label={`Quitar programación ${index + 1}`}>Quitar</button>
+            <div className="backup-schedule-fields">
+              <label>Frecuencia
+                <select value={schedule.frequency} onChange={(event) => updateSchedule(index, {
+                  frequency: event.target.value,
+                  cron_expression: event.target.value === 'cron' ? schedule.cron_expression : '',
+                  next_run_at: event.target.value === 'manual' ? '' : schedule.next_run_at,
+                })}>
+                  {Object.entries(backupFrequencyLabels).map(([frequency, label]) => <option value={frequency} key={frequency}>{label}</option>)}
+                </select>
+              </label>
+              <label>Zona horaria
+                <input required maxLength={50} value={schedule.timezone} onChange={(event) => updateSchedule(index, { timezone: event.target.value })} />
+              </label>
+              {schedule.frequency === 'cron' && <label className="wide-field">Expresión cron
+                <input required maxLength={100} value={schedule.cron_expression} onChange={(event) => updateSchedule(index, { cron_expression: event.target.value })} placeholder="0 2 * * 1" />
+              </label>}
+              {schedule.frequency !== 'manual' && <label className="wide-field">Próxima ejecución (opcional)
+                <input type="datetime-local" value={schedule.next_run_at} onChange={(event) => updateSchedule(index, { next_run_at: event.target.value })} />
+              </label>}
+              <label className="demo-check wide-field"><input type="checkbox" checked={schedule.is_active} onChange={(event) => updateSchedule(index, { is_active: event.target.checked })} />Programación activa</label>
+            </div>
+          </fieldset>)}
+          <div className="form-actions">
+            <button className="secondary-button" type="button" onClick={onCancel} disabled={saving}>Cancelar</button>
+            <button className="primary-button" type="submit" disabled={saving}>{saving ? 'Guardando...' : 'Guardar política'}</button>
+          </div>
+        </form>
+      </section>
+    </div>
+  )
+}
+
+function BackupRunDetails({ run, onClose }: { run: BackupRun; onClose: () => void }) {
+  return (
+    <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
+      <section className="device-modal backup-run-modal" role="dialog" aria-modal="true" aria-labelledby="backup-run-title">
+        <div className="modal-heading">
+          <div><p className="eyebrow">Ejecución #{run.id}</p><h2 id="backup-run-title">{run.policy_name}</h2></div>
+          <button className="icon-button" type="button" onClick={onClose} aria-label="Cerrar detalle">×</button>
+        </div>
+        <div className="backup-run-summary">
+          <span className={`status ${run.status === 'success' ? 'success' : run.status === 'failed' ? 'danger' : ''}`}>{statusLabels[run.status] || run.status}</span>
+          {run.is_demo && <span className="status demo">DEMO</span>}
+          <span>{run.trigger_type === 'manual' && run.is_demo ? 'Simulada' : statusLabels[run.trigger_type] || run.trigger_type}</span>
+          <span>{new Date(run.created_at).toLocaleString('es-PE')}</span>
+        </div>
+        {run.summary && <p className="backup-run-message">{run.summary}</p>}
+        {run.attempts.length
+          ? <div className="table-wrap backup-table-wrap">
+            <table className="backup-attempt-table">
+              <thead><tr><th>Dispositivo</th><th>Intento</th><th>Estado</th><th>Referencia Oxidized</th><th>Error</th></tr></thead>
+              <tbody>{run.attempts.map((attempt) => <tr key={attempt.id}>
+                <td><strong>{attempt.device_name}</strong>{attempt.is_demo && <span className="status demo run-demo-badge">DEMO</span>}</td>
+                <td>{attempt.attempt_number}</td>
+                <td><span className={`status ${attempt.status === 'success' ? 'success' : attempt.status === 'failed' ? 'danger' : ''}`}>{statusLabels[attempt.status] || attempt.status}</span></td>
+                <td><code>{attempt.oxidized_version_ref || attempt.oxidized_node_ref || '—'}</code></td>
+                <td>{attempt.error_message ? <><strong>{attempt.error_code}</strong><span className="backup-error-message">{attempt.error_message}</span></> : '—'}</td>
+              </tr>)}</tbody>
+            </table>
+          </div>
+          : <div className="empty-state"><History size={28} /><p>Esta ejecución no tiene intentos registrados.</p></div>}
+      </section>
     </div>
   )
 }
@@ -977,10 +1495,6 @@ function ConfigurationPanel({ user, search }: { user: User; search: string }) {
   const [connectionResult, setConnectionResult] = useState<{ connected: boolean; message: string } | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
-  const [currentPassword, setCurrentPassword] = useState('')
-  const [newPassword, setNewPassword] = useState('')
-  const [confirmPassword, setConfirmPassword] = useState('')
-  const [savingPassword, setSavingPassword] = useState(false)
 
   useEffect(() => {
     let cancelled = false
@@ -1116,34 +1630,6 @@ function ConfigurationPanel({ user, search }: { user: User; search: string }) {
     }
   }
 
-  async function changePassword(event: FormEvent) {
-    event.preventDefault()
-    setError('')
-    setNotice('')
-    if (newPassword !== confirmPassword) {
-      setError('La nueva contraseña y su confirmación no coinciden.')
-      return
-    }
-    setSavingPassword(true)
-    try {
-      await api('/api/auth/change-password/', {
-        method: 'POST',
-        body: JSON.stringify({
-          current_password: currentPassword,
-          new_password: newPassword,
-        }),
-      })
-      setCurrentPassword('')
-      setNewPassword('')
-      setConfirmPassword('')
-      setNotice('Contraseña actualizada correctamente.')
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'No se pudo cambiar la contraseña.')
-    } finally {
-      setSavingPassword(false)
-    }
-  }
-
   const filteredProfiles = profiles.filter((profile) =>
     `${profile.name} ${profile.purpose} ${profile.auth_type} ${profile.storage_reference} ${profile.notes}`
       .toLowerCase()
@@ -1232,21 +1718,6 @@ function ConfigurationPanel({ user, search }: { user: User; search: string }) {
               : <div className="empty-state"><Shield size={28} /><h3>No hay perfiles para mostrar</h3><p>Agrega un perfil o cambia la búsqueda o el filtro de estado.</p></div>}
           </section>}
 
-          <section className="panel settings-card">
-            <div className="panel-heading"><div><p className="eyebrow">Cuenta personal</p><h2>Cambiar contraseña</h2></div></div>
-            <form className="device-form settings-form" onSubmit={(event) => void changePassword(event)}>
-              <label className="wide-field">Contraseña actual
-                <input type="password" autoComplete="current-password" required value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} />
-              </label>
-              <label>Nueva contraseña
-                <input type="password" autoComplete="new-password" required value={newPassword} onChange={(event) => setNewPassword(event.target.value)} />
-              </label>
-              <label>Confirmar nueva contraseña
-                <input type="password" autoComplete="new-password" required value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} />
-              </label>
-              <div className="form-actions"><button className="primary-button" type="submit" disabled={savingPassword}>{savingPassword ? 'Actualizando...' : 'Actualizar contraseña'}</button></div>
-            </form>
-          </section>
         </div>}
       {profileForm && <CredentialProfileForm
         key={profileForm === 'new' ? 'new' : profileForm.id}
@@ -1257,6 +1728,105 @@ function ConfigurationPanel({ user, search }: { user: User; search: string }) {
         onSubmit={saveProfile}
       />}
     </section>
+  )
+}
+
+function ProfilePasswordModal({ user, onClose }: { user: User; onClose: () => void }) {
+  const [currentPassword, setCurrentPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [visiblePasswords, setVisiblePasswords] = useState({
+    current: false,
+    new: false,
+    confirmation: false,
+  })
+
+  async function changePassword(event: FormEvent) {
+    event.preventDefault()
+    setError('')
+    setNotice('')
+    if (newPassword !== confirmPassword) {
+      setError('La nueva contraseña y su confirmación no coinciden.')
+      return
+    }
+    setSaving(true)
+    try {
+      await api('/api/auth/change-password/', {
+        method: 'POST',
+        body: JSON.stringify({
+          current_password: currentPassword,
+          new_password: newPassword,
+        }),
+      })
+      setCurrentPassword('')
+      setNewPassword('')
+      setConfirmPassword('')
+      setNotice('Contraseña actualizada correctamente.')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo cambiar la contraseña.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) onClose() }}>
+      <section className="device-modal profile-modal" role="dialog" aria-modal="true" aria-labelledby="profile-modal-title">
+        <div className="modal-heading">
+          <div><p className="eyebrow">Cuenta personal</p><h2 id="profile-modal-title">Mi perfil</h2></div>
+          <button className="icon-button" type="button" onClick={onClose} disabled={saving} aria-label="Cerrar perfil">×</button>
+        </div>
+        <div className="profile-summary">
+          <div className="avatar">{(user.first_name || user.username).charAt(0).toUpperCase()}</div>
+          <div><strong>{user.first_name || user.username}</strong><span>{user.username} · {user.is_superuser ? 'Administrador' : 'Usuario'}</span></div>
+        </div>
+        <section className="profile-password-section">
+          <h3>Cambiar contraseña</h3>
+          {error && <div className="error-banner" role="alert">{error}</div>}
+          {notice && <div className="success-banner" role="status">{notice}</div>}
+          <form className="device-form profile-password-form" onSubmit={(event) => void changePassword(event)}>
+            <PasswordField
+              id="profile-current-password"
+              label="Contraseña actual"
+              value={currentPassword}
+              onChange={setCurrentPassword}
+              autoComplete="current-password"
+              required
+              wide
+              visible={visiblePasswords.current}
+              onToggle={() => setVisiblePasswords((current) => ({ ...current, current: !current.current }))}
+            />
+            <PasswordField
+              id="profile-new-password"
+              label="Nueva contraseña"
+              value={newPassword}
+              onChange={setNewPassword}
+              autoComplete="new-password"
+              required
+              visible={visiblePasswords.new}
+              onToggle={() => setVisiblePasswords((current) => ({ ...current, new: !current.new }))}
+            />
+            <PasswordField
+              id="profile-confirm-password"
+              label="Confirmar nueva contraseña"
+              value={confirmPassword}
+              onChange={setConfirmPassword}
+              autoComplete="new-password"
+              required
+              visible={visiblePasswords.confirmation}
+              onToggle={() => setVisiblePasswords((current) => ({ ...current, confirmation: !current.confirmation }))}
+            />
+            <div className="form-actions">
+              <button className="secondary-button" type="button" onClick={onClose} disabled={saving}>Cerrar</button>
+              <button className="primary-button" type="submit" disabled={saving}>{saving ? 'Actualizando...' : 'Actualizar contraseña'}</button>
+            </div>
+          </form>
+        </section>
+      </section>
+    </div>
   )
 }
 
@@ -1723,7 +2293,6 @@ function AdministrationPanel({ user, search, view }: { user: User; search: strin
   const canViewUsers = user.can_view_users
   const canViewRoles = user.can_view_roles
   const canAssignRoles = user.can_change_roles && canViewRoles
-  const canManageDirectPermissions = user.can_manage_direct_permissions
   const [users, setUsers] = useState<ManagedUser[]>([])
   const [roles, setRoles] = useState<ManagedRole[]>([])
   const [permissions, setPermissions] = useState<ManagedPermission[]>([])
@@ -1753,10 +2322,6 @@ function AdministrationPanel({ user, search, view }: { user: User; search: strin
               setPermissions(roleResult.permissions)
             }
           }
-          if (canManageDirectPermissions) {
-            const permissionResult = await api<{ permissions: ManagedPermission[] }>('/api/accounts/permissions/')
-            if (!cancelled) setPermissions(permissionResult.permissions)
-          }
         } else if (view === 'roles' && canViewRoles) {
           const result = await api<{ roles: ManagedRole[]; permissions: ManagedPermission[] }>('/api/accounts/roles/')
           if (!cancelled) {
@@ -1772,7 +2337,7 @@ function AdministrationPanel({ user, search, view }: { user: User; search: strin
     }
     void load()
     return () => { cancelled = true }
-  }, [view, canViewUsers, canViewRoles, canManageDirectPermissions])
+  }, [view, canViewUsers, canViewRoles])
 
   async function saveUser(values: ManagedUserPayload, userId?: number) {
     setSaving(true)
@@ -1951,9 +2516,7 @@ function AdministrationPanel({ user, search, view }: { user: User; search: strin
       {userForm && <ManagedUserForm
         record={userForm === 'new' ? undefined : userForm}
         roles={roles}
-        permissions={permissions}
         canAssignRoles={canAssignRoles}
-        canManageDirectPermissions={canManageDirectPermissions}
         canManageStaff={user.is_superuser}
         currentUserId={user.id}
         saving={saving}
@@ -1983,15 +2546,12 @@ type ManagedUserPayload = {
   is_active: boolean
   is_staff?: boolean
   group_ids?: number[]
-  permission_ids?: number[]
 }
 
-function ManagedUserForm({ record, roles, permissions, canAssignRoles, canManageDirectPermissions, canManageStaff, currentUserId, saving, error, onCancel, onSubmit }: {
+function ManagedUserForm({ record, roles, canAssignRoles, canManageStaff, currentUserId, saving, error, onCancel, onSubmit }: {
   record?: ManagedUser
   roles: ManagedRole[]
-  permissions: ManagedPermission[]
   canAssignRoles: boolean
-  canManageDirectPermissions: boolean
   canManageStaff: boolean
   currentUserId: number
   saving: boolean
@@ -2007,11 +2567,6 @@ function ManagedUserForm({ record, roles, permissions, canAssignRoles, canManage
   const [isActive, setIsActive] = useState(record?.is_active ?? true)
   const [isStaff, setIsStaff] = useState(record?.is_staff ?? false)
   const [groupIds, setGroupIds] = useState<number[]>(record?.groups.map((group) => group.id) || [])
-  const [permissionIds, setPermissionIds] = useState<number[]>(record?.direct_permission_ids || [])
-  const permissionGroups = permissions.reduce<Record<string, ManagedPermission[]>>((groups, permission) => {
-    groups[permission.app_label] = [...(groups[permission.app_label] || []), permission]
-    return groups
-  }, {})
 
   function submit(event: FormEvent) {
     event.preventDefault()
@@ -2024,7 +2579,6 @@ function ManagedUserForm({ record, roles, permissions, canAssignRoles, canManage
     }
     if (password) values.password = password
     if (canAssignRoles) values.group_ids = groupIds
-    if (canManageDirectPermissions) values.permission_ids = permissionIds
     if (canManageStaff) values.is_staff = isStaff
     void onSubmit(values, record?.id)
   }
@@ -2033,12 +2587,6 @@ function ManagedUserForm({ record, roles, permissions, canAssignRoles, canManage
     setGroupIds((current) => current.includes(groupId)
       ? current.filter((id) => id !== groupId)
       : [...current, groupId])
-  }
-
-  function togglePermission(permissionId: number) {
-    setPermissionIds((current) => current.includes(permissionId)
-      ? current.filter((id) => id !== permissionId)
-      : [...current, permissionId])
   }
 
   return (
@@ -2057,14 +2605,6 @@ function ManagedUserForm({ record, roles, permissions, canAssignRoles, canManage
           {canAssignRoles
             ? <div className="wide-field"><strong className="field-title">Roles</strong><div className="choice-list">{roles.map((role) => <label className="choice-item" key={role.id}><input type="checkbox" checked={groupIds.includes(role.id)} onChange={() => toggleGroup(role.id)} />{role.name}</label>)}</div></div>
             : record && <p className="wide-field form-notice">Roles actuales: {record.groups.map((group) => group.name).join(', ') || 'ninguno'}. Para asignarlos, necesitas poder consultar y modificar los roles.</p>}
-          {canManageDirectPermissions && <div className="wide-field permission-groups">
-            <strong className="field-title">Permisos directos del usuario</strong>
-            <p className="form-notice">Estos permisos se asignan solo a esta cuenta y se suman a los permisos de sus roles.</p>
-            {Object.entries(permissionGroups).map(([appLabel, appPermissions]) => <section className="permission-group" key={appLabel}>
-              <h3>{appLabel}</h3>
-              <div className="choice-list">{appPermissions.map((permission) => <label className="choice-item" key={permission.id}><input type="checkbox" checked={permissionIds.includes(permission.id)} onChange={() => togglePermission(permission.id)} />{permission.name}</label>)}</div>
-            </section>)}
-          </div>}
           {record?.id === currentUserId && isActive && <p className="wide-field form-notice">No puedes desactivar tu propia cuenta.</p>}
           {record?.is_superuser && <p className="wide-field form-notice">Esta cuenta es superusuario. Su privilegio de superusuario no se modifica desde React.</p>}
           <div className="form-actions"><button type="button" className="secondary-button" onClick={onCancel}>Cancelar</button><button type="submit" className="primary-button" disabled={saving}>{saving ? 'Guardando...' : 'Guardar usuario'}</button></div>

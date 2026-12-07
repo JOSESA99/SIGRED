@@ -13,13 +13,10 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework import status
 
-from backups.models import BackupPolicy, BackupRun, BackupSettings, ConfigVersion
+from backups.models import BackupSettings, ConfigVersion
 from backups.serializers import BackupSettingsSerializer
 from backups.services import (
-    BackupWorkflowError,
-    create_backup_run,
     enforce_config_version_retention,
-    queue_backup_run,
 )
 from backups.integrations import OxidizedClient, OxidizedError
 from inventory.models import (
@@ -88,6 +85,8 @@ def _serialize_user(user):
             "inventory.change_credentialprofile"
         ),
         "can_view_backups": user.has_perm("backups.view_backuppolicy"),
+        "can_add_backuppolicy": user.has_perm("backups.add_backuppolicy"),
+        "can_change_backuppolicy": user.has_perm("backups.change_backuppolicy"),
         "can_view_backup_settings": user.has_perm("backups.view_backupsettings"),
         "can_change_backup_settings": user.has_perm(
             "backups.change_backupsettings"
@@ -549,157 +548,4 @@ def inventory_catalog_save(request, catalog_type, object_id=None):
             if request.method == "POST"
             else status.HTTP_200_OK
         ),
-    )
-
-
-@api_view(["GET"])
-@permission_classes([IsAuthenticated])
-def policy_list(request):
-    if not request.user.has_perm("backups.view_backuppolicy"):
-        return Response(
-            {"detail": "No tienes permiso para consultar políticas."},
-            status=status.HTTP_403_FORBIDDEN,
-        )
-    policies = list(
-        BackupPolicy.objects.annotate(
-            assignment_count=Count("device_assignments", distinct=True),
-            run_count=Count("runs", distinct=True),
-        )
-        .order_by("name")
-        .values(
-            "id",
-            "name",
-            "description",
-            "is_active",
-            "default_retry_count",
-            "default_timeout_seconds",
-            "assignment_count",
-            "run_count",
-        )
-    )
-    return Response({"policies": policies})
-
-
-@api_view(["GET"])
-@permission_classes([IsAuthenticated])
-def policy_detail(request, policy_id):
-    if not request.user.has_perm("backups.view_backuppolicy"):
-        return Response(
-            {"detail": "No tienes permiso para consultar políticas."},
-            status=status.HTTP_403_FORBIDDEN,
-        )
-    try:
-        policy = BackupPolicy.objects.annotate(
-            assignment_count=Count("device_assignments", distinct=True),
-            run_count=Count("runs", distinct=True),
-        ).get(id=policy_id)
-    except BackupPolicy.DoesNotExist:
-        return Response({"detail": "Politica no encontrada."}, status=404)
-
-    runs = list(
-        BackupRun.objects.filter(policy=policy)
-        .order_by("-created_at")[:20]
-        .values(
-            "id",
-            "status",
-            "trigger_type",
-            "started_at",
-            "finished_at",
-            "summary",
-            "created_at",
-        )
-    )
-    return Response(
-        {
-            "policy": {
-                "id": policy.id,
-                "name": policy.name,
-                "description": policy.description,
-                "is_active": policy.is_active,
-                "default_retry_count": policy.default_retry_count,
-                "default_timeout_seconds": policy.default_timeout_seconds,
-                "assignment_count": policy.assignment_count,
-                "run_count": policy.run_count,
-            },
-            "runs": runs,
-        }
-    )
-
-
-def _serialize_run(run):
-    return {
-        "id": run.id,
-        "policy_id": run.policy_id,
-        "policy_name": run.policy.name,
-        "status": run.status,
-        "trigger_type": run.trigger_type,
-        "summary": run.summary,
-        "created_at": run.created_at.isoformat(),
-        "started_at": run.started_at.isoformat() if run.started_at else None,
-        "finished_at": run.finished_at.isoformat() if run.finished_at else None,
-        "attempts": [
-            {
-                "id": attempt.id,
-                "device_id": attempt.device_id,
-                "device_name": attempt.device.name,
-                "status": attempt.status,
-                "error_code": attempt.error_code,
-                "error_message": attempt.error_message,
-            }
-            for attempt in run.attempts.select_related("device").all()
-        ],
-    }
-
-
-@api_view(["GET"])
-@permission_classes([IsAuthenticated])
-def backup_run_list(request):
-    if not request.user.has_perm("backups.view_backuprun"):
-        return Response(
-            {"detail": "No tienes permiso para consultar ejecuciones."},
-            status=status.HTTP_403_FORBIDDEN,
-        )
-    runs = (
-        BackupRun.objects.select_related("policy")
-        .prefetch_related("attempts__device")
-        .order_by("-created_at")[:20]
-    )
-    return Response({"runs": [_serialize_run(run) for run in runs]})
-
-
-@api_view(["POST"])
-@permission_classes([IsAuthenticated])
-def create_policy_run(request, policy_id):
-    if not request.user.has_perm("backups.execute_backuprun"):
-        return Response(
-            {"detail": "No tienes permiso para ejecutar respaldos."},
-            status=status.HTTP_403_FORBIDDEN,
-        )
-    if not settings.OXIDIZED_ENABLED:
-        return Response(
-            {"detail": "La integración con Oxidized está desactivada."},
-            status=status.HTTP_503_SERVICE_UNAVAILABLE,
-        )
-
-    try:
-        policy = BackupPolicy.objects.get(pk=policy_id)
-    except BackupPolicy.DoesNotExist:
-        return Response(
-            {"detail": "Política no encontrada."},
-            status=status.HTTP_404_NOT_FOUND,
-        )
-
-    try:
-        run = create_backup_run(policy, request.user)
-        client = OxidizedClient(
-            settings.OXIDIZED_BASE_URL,
-            timeout=settings.OXIDIZED_TIMEOUT_SECONDS,
-        )
-        run = queue_backup_run(run, client)
-    except BackupWorkflowError as error:
-        return Response({"detail": str(error)}, status=status.HTTP_400_BAD_REQUEST)
-
-    return Response(
-        {"run": _serialize_run(run)},
-        status=status.HTTP_201_CREATED,
     )

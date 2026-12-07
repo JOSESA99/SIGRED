@@ -44,9 +44,7 @@ def create_backup_run(
         raise BackupWorkflowError("La política de respaldo está inactiva.")
 
     assignments_query = policy.device_assignments.select_related("device")
-    assignments = list(
-        assignments_query if simulation else assignments_query.filter(enabled=True)
-    )
+    assignments = list(assignments_query.filter(enabled=True))
     if not assignments:
         raise BackupWorkflowError("La política no tiene dispositivos habilitados.")
 

@@ -6,6 +6,7 @@ from django.test import SimpleTestCase, override_settings
 from rest_framework.test import APIRequestFactory
 from rest_framework.test import force_authenticate
 
+from backups.api_views import create_policy_run
 from inventory.serializers import CredentialProfileSerializer
 
 from .api_views import (
@@ -13,7 +14,6 @@ from .api_views import (
     backup_settings,
     change_own_password,
     configuration_overview,
-    create_policy_run,
     oxidized_configuration,
     inventory_catalog_save,
     inventory_device_list_create,
@@ -97,7 +97,7 @@ class BackupExecutionApiTests(SimpleTestCase):
         request = self.factory.post("/api/backups/policies/1/runs/")
         force_authenticate(request, user=user)
 
-        with patch("config.api_views.BackupPolicy.objects.get") as get_policy:
+        with patch("backups.api_views.get_object_or_404") as get_policy:
             response = create_policy_run(request, policy_id=1)
 
         self.assertEqual(response.status_code, 503)
