@@ -11,8 +11,14 @@ from backups.api_views import (
     backup_device_options,
     backup_run_list,
     create_policy_run,
+    config_version_content,
+    config_version_list,
+    compare_config_versions,
     policy_detail,
     policy_list,
+    recovery_plan_approve,
+    recovery_plan_execute,
+    recovery_plan_list_create,
 )
 
 from .api_views import (
@@ -68,4 +74,16 @@ urlpatterns = [
     path("backups/policies/<int:policy_id>/runs/", create_policy_run),
     path("backups/devices/", backup_device_options),
     path("backups/runs/", backup_run_list),
+    path("backups/versions/", config_version_list),
+    path("backups/versions/<int:version_id>/content/", config_version_content),
+    path("backups/comparisons/", compare_config_versions),
+    path("backups/recovery-plans/", recovery_plan_list_create),
+    path(
+        "backups/recovery-plans/<int:plan_id>/approve/",
+        recovery_plan_approve,
+    ),
+    path(
+        "backups/recovery-plans/<int:plan_id>/execute/",
+        recovery_plan_execute,
+    ),
 ]

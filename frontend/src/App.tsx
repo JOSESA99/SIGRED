@@ -3,10 +3,13 @@ import type { FormEvent } from 'react'
 import {
   Boxes,
   Ban,
+  Check,
   ChevronDown,
   ChevronRight,
   Eye,
   EyeOff,
+  FileText,
+  GitCompareArrows,
   History,
   LayoutDashboard,
   LogOut,
@@ -44,6 +47,12 @@ type User = {
   can_change_backuppolicy: boolean
   can_view_runs: boolean
   can_execute_backups: boolean
+  can_view_configversions: boolean
+  can_add_configcomparisons: boolean
+  can_view_recoveryplans: boolean
+  can_add_recoveryplans: boolean
+  can_approve_recoveryplans: boolean
+  can_execute_recoveryplans: boolean
   can_view_users: boolean
   can_add_users: boolean
   can_change_users: boolean
@@ -297,6 +306,38 @@ type BackupRun = {
   }[]
 }
 
+type ConfigVersion = {
+  id: number
+  device_id: number
+  device_name: string
+  device_is_demo: boolean
+  source: string
+  external_ref: string
+  collected_at: string
+  checksum: string
+  size_bytes: number | null
+  notes: string
+  is_demo: boolean
+}
+
+type RecoveryPlan = {
+  id: number
+  device_id: number
+  device_name: string
+  is_demo: boolean
+  config_version_id: number
+  config_version_ref: string
+  reason: string
+  status: string
+  requested_by: string
+  approved_by: string | null
+  created_at: string
+  approved_at: string | null
+  executed_at: string | null
+}
+
+type BackupView = 'policies' | 'runs' | 'versions' | 'comparisons' | 'recovery'
+
 type BackupScheduleFormValue = Omit<BackupSchedule, 'next_run_at'> & { next_run_at: string }
 
 type BackupPolicyFormValues = {
@@ -324,6 +365,11 @@ const statusLabels: Record<string, string> = {
   retired: 'Retirado',
   unknown: 'Desconocido',
   pending: 'Pendiente',
+  draft: 'Borrador',
+  pending_approval: 'Pendiente de aprobación',
+  approved: 'Aprobado',
+  executed: 'Ejecutado',
+  rejected: 'Rechazado',
   running: 'En cola / ejecución',
   success: 'Exitosa',
   partial: 'Parcial',
@@ -564,9 +610,13 @@ function AppShell({ user, theme, onToggleTheme, onLogout }: {
   const [section, setSection] = useState<'overview' | 'inventory' | 'backups' | 'administration' | 'settings'>('overview')
   const [inventoryView, setInventoryView] = useState<InventoryView>('devices')
   const [adminView, setAdminView] = useState<'users' | 'roles'>(user.can_view_users ? 'users' : 'roles')
-  const [backupView, setBackupView] = useState<'policies' | 'runs'>(
-    user.can_view_backups ? 'policies' : 'runs',
-  )
+  const [backupView, setBackupView] = useState<BackupView>(() => {
+    if (user.can_view_backups) return 'policies'
+    if (user.can_view_runs) return 'runs'
+    if (user.can_view_configversions) return 'versions'
+    if (user.can_view_recoveryplans) return 'recovery'
+    return 'policies'
+  })
   const [inventoryMenuOpen, setInventoryMenuOpen] = useState(false)
   const [securityMenuOpen, setSecurityMenuOpen] = useState(false)
   const [profileMenuOpen, setProfileMenuOpen] = useState(false)
@@ -954,7 +1004,7 @@ function AppShell({ user, theme, onToggleTheme, onLogout }: {
               >{view.label}</button>)}
             </div>
           </div>}
-          <button className={section === 'backups' ? 'active' : ''} onClick={() => setSection('backups')} disabled={!user.can_view_backups && !user.can_view_runs}><History size={19} />Respaldos</button>
+          <button className={section === 'backups' ? 'active' : ''} onClick={() => setSection('backups')} disabled={!user.can_view_backups && !user.can_view_runs && !user.can_view_configversions && !user.can_view_recoveryplans}><History size={19} />Respaldos</button>
           {(user.can_view_users || user.can_view_roles) && <div className="sidebar-menu-group">
             <button
               className={`sidebar-group-toggle ${section === 'administration' ? 'active' : ''}`}
@@ -1121,6 +1171,12 @@ function AppShell({ user, theme, onToggleTheme, onLogout }: {
                 canAddPolicy={user.can_add_backuppolicy}
                 canChangePolicy={user.can_change_backuppolicy}
                 canExecute={user.can_execute_backups}
+                canViewVersions={user.can_view_configversions}
+                canCompareVersions={user.can_view_configversions && user.can_add_configcomparisons}
+                canViewRecoveryPlans={user.can_view_recoveryplans}
+                canAddRecoveryPlans={user.can_add_recoveryplans && user.can_view_configversions}
+                canApproveRecoveryPlans={user.can_approve_recoveryplans}
+                canExecuteRecoveryPlans={user.can_execute_recoveryplans}
                 oxidizedEnabled={user.oxidized_enabled}
                 busyPolicy={busyPolicy}
                 saving={savingDevice}
@@ -1161,9 +1217,9 @@ function AppShell({ user, theme, onToggleTheme, onLogout }: {
   )
 }
 
-function BackupPanel({ view, onViewChange, policies, runs, search, canViewPolicies, canViewRuns, canAddPolicy, canChangePolicy, canExecute, oxidizedEnabled, busyPolicy, saving, onAddPolicy, onEditPolicy, onSetPolicyActive, onRunPolicy, onViewRun }: {
-  view: 'policies' | 'runs'
-  onViewChange: (view: 'policies' | 'runs') => void
+function BackupPanel({ view, onViewChange, policies, runs, search, canViewPolicies, canViewRuns, canAddPolicy, canChangePolicy, canExecute, canViewVersions, canCompareVersions, canViewRecoveryPlans, canAddRecoveryPlans, canApproveRecoveryPlans, canExecuteRecoveryPlans, oxidizedEnabled, busyPolicy, saving, onAddPolicy, onEditPolicy, onSetPolicyActive, onRunPolicy, onViewRun }: {
+  view: BackupView
+  onViewChange: (view: BackupView) => void
   policies: Policy[]
   runs: BackupRun[]
   search: string
@@ -1172,6 +1228,12 @@ function BackupPanel({ view, onViewChange, policies, runs, search, canViewPolici
   canAddPolicy: boolean
   canChangePolicy: boolean
   canExecute: boolean
+  canViewVersions: boolean
+  canCompareVersions: boolean
+  canViewRecoveryPlans: boolean
+  canAddRecoveryPlans: boolean
+  canApproveRecoveryPlans: boolean
+  canExecuteRecoveryPlans: boolean
   oxidizedEnabled: boolean
   busyPolicy: number | null
   saving: boolean
@@ -1202,11 +1264,14 @@ function BackupPanel({ view, onViewChange, policies, runs, search, canViewPolici
         <div><p className="eyebrow">Respaldos</p><h1>Políticas y ejecuciones</h1></div>
         {view === 'policies' && canViewPolicies && canAddPolicy && <button className="add-device-button" type="button" onClick={onAddPolicy}><Plus size={17} />Agregar política</button>}
       </div>
-      {(canViewPolicies && canViewRuns) && <nav className="backup-tabs" aria-label="Vistas de respaldos">
-        <button type="button" className={view === 'policies' ? 'active' : ''} aria-current={view === 'policies' ? 'page' : undefined} onClick={() => onViewChange('policies')}>Políticas</button>
-        <button type="button" className={view === 'runs' ? 'active' : ''} aria-current={view === 'runs' ? 'page' : undefined} onClick={() => onViewChange('runs')}>Ejecuciones</button>
-      </nav>}
-      {!oxidizedEnabled && <div className="info-banner backup-notice">Oxidized está desactivado: no se enviarán ejecuciones reales. Las políticas formadas solo por dispositivos DEMO pueden ejecutarse en modo simulado.</div>}
+      <nav className="backup-tabs" aria-label="Vistas de respaldos">
+        {canViewPolicies && <button type="button" className={view === 'policies' ? 'active' : ''} aria-current={view === 'policies' ? 'page' : undefined} onClick={() => onViewChange('policies')}>Políticas</button>}
+        {canViewRuns && <button type="button" className={view === 'runs' ? 'active' : ''} aria-current={view === 'runs' ? 'page' : undefined} onClick={() => onViewChange('runs')}>Ejecuciones</button>}
+        {canViewVersions && <button type="button" className={view === 'versions' ? 'active' : ''} aria-current={view === 'versions' ? 'page' : undefined} onClick={() => onViewChange('versions')}>Versiones</button>}
+        {canCompareVersions && <button type="button" className={view === 'comparisons' ? 'active' : ''} aria-current={view === 'comparisons' ? 'page' : undefined} onClick={() => onViewChange('comparisons')}>Comparación</button>}
+        {canViewRecoveryPlans && <button type="button" className={view === 'recovery' ? 'active' : ''} aria-current={view === 'recovery' ? 'page' : undefined} onClick={() => onViewChange('recovery')}>Recuperación</button>}
+      </nav>
+      {view === 'policies' && !oxidizedEnabled && <div className="info-banner backup-notice">Oxidized está desactivado: no se enviarán ejecuciones reales. Las políticas formadas solo por dispositivos DEMO pueden ejecutarse en modo simulado.</div>}
       {view === 'policies' && canViewPolicies && <>
         <div className="pilot-notice backup-notice">Las programaciones se guardan en SIGRED; la ejecución automática requiere un planificador aún no configurado. No asignes dispositivos DEMO a ejecuciones reales.</div>
         {visiblePolicies.length
@@ -1264,7 +1329,308 @@ function BackupPanel({ view, onViewChange, policies, runs, search, canViewPolici
           </div>
           : <div className="empty-state"><History size={28} /><h3>No hay ejecuciones para mostrar</h3><p>{searchValue ? 'Prueba con otro término de búsqueda.' : 'Las ejecuciones aparecerán aquí al ejecutar o simular una política.'}</p></div>}
       </>}
+      {['versions', 'comparisons', 'recovery'].includes(view) && <BackupDataPanel
+        view={view}
+        search={search}
+        canViewVersions={canViewVersions}
+        canViewRecoveryPlans={canViewRecoveryPlans}
+        canAddRecoveryPlans={canAddRecoveryPlans}
+        canApproveRecoveryPlans={canApproveRecoveryPlans}
+        canExecuteRecoveryPlans={canExecuteRecoveryPlans}
+      />}
     </section>
+  )
+}
+
+function BackupDataPanel({ view, search, canViewVersions, canViewRecoveryPlans, canAddRecoveryPlans, canApproveRecoveryPlans, canExecuteRecoveryPlans }: {
+  view: BackupView
+  search: string
+  canViewVersions: boolean
+  canViewRecoveryPlans: boolean
+  canAddRecoveryPlans: boolean
+  canApproveRecoveryPlans: boolean
+  canExecuteRecoveryPlans: boolean
+}) {
+  const [versions, setVersions] = useState<ConfigVersion[]>([])
+  const [plans, setPlans] = useState<RecoveryPlan[]>([])
+  const [versionsLoading, setVersionsLoading] = useState(false)
+  const [plansLoading, setPlansLoading] = useState(false)
+  const [error, setError] = useState('')
+  const [deviceFilter, setDeviceFilter] = useState('')
+  const [comparisonDeviceId, setComparisonDeviceId] = useState('')
+  const [fromVersionId, setFromVersionId] = useState('')
+  const [toVersionId, setToVersionId] = useState('')
+  const [diffResult, setDiffResult] = useState<{ diff: string; is_demo: boolean; comparison: { device_name: string; change_summary: string } } | null>(null)
+  const [selectedVersion, setSelectedVersion] = useState<ConfigVersion | null>(null)
+  const [content, setContent] = useState('')
+  const [contentLoading, setContentLoading] = useState(false)
+  const [showPlanForm, setShowPlanForm] = useState(false)
+  const [savingPlan, setSavingPlan] = useState(false)
+  const [busyPlanId, setBusyPlanId] = useState<number | null>(null)
+
+  useEffect(() => {
+    const needsVersions = ['versions', 'comparisons'].includes(view)
+      || (view === 'recovery' && canAddRecoveryPlans)
+    if (!canViewVersions || !needsVersions) return
+    let cancelled = false
+    async function loadVersions() {
+      setVersionsLoading(true)
+      setError('')
+      try {
+        const result = await api<{ versions: ConfigVersion[] }>('/api/backups/versions/?limit=500')
+        if (!cancelled) setVersions(result.versions)
+      } catch (err) {
+        if (!cancelled) setError(err instanceof Error ? err.message : 'No se pudieron cargar las versiones.')
+      } finally {
+        if (!cancelled) setVersionsLoading(false)
+      }
+    }
+    void loadVersions()
+    return () => { cancelled = true }
+  }, [view, canViewVersions, canAddRecoveryPlans])
+
+  useEffect(() => {
+    if (view !== 'recovery' || !canViewRecoveryPlans) return
+    let cancelled = false
+    async function loadPlans() {
+      setPlansLoading(true)
+      setError('')
+      try {
+        const result = await api<{ plans: RecoveryPlan[] }>('/api/backups/recovery-plans/')
+        if (!cancelled) setPlans(result.plans)
+      } catch (err) {
+        if (!cancelled) setError(err instanceof Error ? err.message : 'No se pudieron cargar los planes.')
+      } finally {
+        if (!cancelled) setPlansLoading(false)
+      }
+    }
+    void loadPlans()
+    return () => { cancelled = true }
+  }, [view, canViewRecoveryPlans])
+
+  const deviceOptions = [...new Map(versions.map((version) => [version.device_id, version.device_name])).entries()]
+  const activeComparisonDevice = comparisonDeviceId || String(deviceOptions[0]?.[0] ?? '')
+  const comparisonVersions = versions.filter((version) => String(version.device_id) === activeComparisonDevice)
+  const visibleVersions = versions.filter((version) =>
+    (!deviceFilter || String(version.device_id) === deviceFilter)
+    && `${version.device_name} ${version.source} ${version.external_ref} ${version.notes}`
+      .toLowerCase().includes(search.trim().toLowerCase()),
+  )
+  const visiblePlans = plans.filter((plan) =>
+    `${plan.device_name} ${plan.reason} ${plan.status} ${plan.requested_by}`
+      .toLowerCase().includes(search.trim().toLowerCase()),
+  )
+
+  async function showVersionContent(version: ConfigVersion) {
+    setSelectedVersion(version)
+    setContent('')
+    setContentLoading(true)
+    setError('')
+    try {
+      const result = await api<{ content: string }>(`/api/backups/versions/${version.id}/content/`)
+      setContent(result.content)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo cargar el contenido.')
+    } finally {
+      setContentLoading(false)
+    }
+  }
+
+  async function compareVersions() {
+    setError('')
+    setDiffResult(null)
+    try {
+      const result = await api<NonNullable<typeof diffResult>>('/api/backups/comparisons/', {
+        method: 'POST',
+        body: JSON.stringify({
+          from_version_id: Number(fromVersionId),
+          to_version_id: Number(toVersionId),
+        }),
+      })
+      setDiffResult(result)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudieron comparar las versiones.')
+    }
+  }
+
+  async function createPlan(values: { device_id: number; config_version_id: number; reason: string }) {
+    setSavingPlan(true)
+    setError('')
+    try {
+      const result = await api<{ plan: RecoveryPlan }>('/api/backups/recovery-plans/', {
+        method: 'POST',
+        body: JSON.stringify(values),
+      })
+      setPlans((current) => [result.plan, ...current])
+      setShowPlanForm(false)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo solicitar la recuperación.')
+    } finally {
+      setSavingPlan(false)
+    }
+  }
+
+  async function transitionPlan(plan: RecoveryPlan, action: 'approve' | 'execute') {
+    const actionLabel = action === 'approve' ? 'aprobar' : 'registrar la ejecución supervisada de'
+    if (!window.confirm(`¿Deseas ${actionLabel} el plan #${plan.id} para "${plan.device_name}"?`)) return
+    setBusyPlanId(plan.id)
+    setError('')
+    try {
+      const result = await api<{ plan: RecoveryPlan }>(`/api/backups/recovery-plans/${plan.id}/${action}/`, { method: 'POST' })
+      setPlans((current) => current.map((item) => item.id === plan.id ? result.plan : item))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo actualizar el plan.')
+    } finally {
+      setBusyPlanId(null)
+    }
+  }
+
+  return (
+    <>
+      {error && !selectedVersion && !showPlanForm && <div className="error-banner backup-notice" role="alert">{error}</div>}
+      {view === 'recovery' && canAddRecoveryPlans && <div className="backup-subview-heading"><p>Solicita una recuperación a partir de una versión registrada.</p><button className="add-device-button" type="button" onClick={() => setShowPlanForm(true)}><Plus size={17} />Solicitar recuperación</button></div>}
+      {view === 'versions' && <>
+        <div className="filter-bar" aria-label="Filtros de versiones">
+          <select aria-label="Filtrar versiones por dispositivo" value={deviceFilter} onChange={(event) => setDeviceFilter(event.target.value)}>
+            <option value="">Todos los dispositivos</option>
+            {deviceOptions.map(([id, name]) => <option value={id} key={id}>{name}</option>)}
+          </select>
+        </div>
+        {versionsLoading ? <div className="loading">Cargando versiones...</div>
+          : visibleVersions.length ? <div className="table-wrap backup-table-wrap"><table className="backup-version-table">
+            <thead><tr><th>Dispositivo</th><th>Origen</th><th>Fecha</th><th>Tamaño</th><th>Referencia</th><th>Acción</th></tr></thead>
+            <tbody>{visibleVersions.map((version) => <tr key={version.id}>
+              <td><strong>{version.device_name}</strong>{version.is_demo && <span className="status demo run-demo-badge">DEMO</span>}</td>
+              <td>{version.source === 'oxidized' ? 'Oxidized' : version.source === 'demo' ? 'Demostración' : 'Importación manual'}</td>
+              <td>{new Date(version.collected_at).toLocaleString('es-PE')}</td>
+              <td>{version.size_bytes === null ? '—' : `${version.size_bytes.toLocaleString('es-PE')} bytes`}</td>
+              <td><code>{version.external_ref}</code></td>
+              <td><button className="table-action-button detail" type="button" onClick={() => void showVersionContent(version)}><Eye size={15} aria-hidden="true" /><span>Ver contenido</span></button></td>
+            </tr>)}</tbody>
+          </table></div>
+            : <div className="empty-state"><FileText size={28} /><h3>No hay versiones para mostrar</h3><p>{search.trim() || deviceFilter ? 'Cambia la búsqueda o el filtro de dispositivo.' : 'Las versiones registradas por SIGRED aparecerán aquí.'}</p></div>}
+      </>}
+      {view === 'comparisons' && <>
+        {versionsLoading ? <div className="loading">Cargando versiones...</div>
+          : comparisonVersions.length >= 2 ? <div className="comparison-controls">
+            <label>Dispositivo
+              <select value={activeComparisonDevice} onChange={(event) => { setComparisonDeviceId(event.target.value); setFromVersionId(''); setToVersionId(''); setDiffResult(null) }}>
+                {deviceOptions.map(([id, name]) => <option value={id} key={id}>{name}</option>)}
+              </select>
+            </label>
+            <label>Versión inicial
+              <select value={fromVersionId} onChange={(event) => setFromVersionId(event.target.value)}>
+                <option value="">Selecciona una versión</option>
+                {comparisonVersions.map((version) => <option value={version.id} key={version.id}>#{version.id} · {new Date(version.collected_at).toLocaleString('es-PE')}{version.is_demo ? ' · DEMO' : ''}</option>)}
+              </select>
+            </label>
+            <label>Versión final
+              <select value={toVersionId} onChange={(event) => setToVersionId(event.target.value)}>
+                <option value="">Selecciona una versión</option>
+                {comparisonVersions.map((version) => <option value={version.id} key={version.id}>#{version.id} · {new Date(version.collected_at).toLocaleString('es-PE')}{version.is_demo ? ' · DEMO' : ''}</option>)}
+              </select>
+            </label>
+            <button className="primary-button comparison-submit" type="button" disabled={!fromVersionId || !toVersionId || fromVersionId === toVersionId} onClick={() => void compareVersions()}><GitCompareArrows size={16} />Comparar</button>
+          </div>
+            : <div className="empty-state"><GitCompareArrows size={28} /><h3>Se necesitan dos versiones</h3><p>Registra al menos dos versiones del mismo dispositivo para compararlas.</p></div>}
+        {diffResult && <section className="comparison-result">
+          <div className="comparison-result-heading"><div><strong>{diffResult.comparison.device_name}</strong><p>{diffResult.comparison.change_summary}</p></div>{diffResult.is_demo && <span className="status demo">DEMO</span>}</div>
+          <pre className="config-content diff-content" aria-label="Diferencias entre versiones">{diffResult.diff || 'Sin diferencias entre las versiones seleccionadas.'}</pre>
+        </section>}
+      </>}
+      {view === 'recovery' && <>
+        <div className="pilot-notice backup-notice">Las recuperaciones requieren supervisión autorizada. Registrar una ejecución no envía comandos ni modifica equipos.</div>
+        {plansLoading ? <div className="loading">Cargando planes de recuperación...</div>
+          : visiblePlans.length ? <div className="table-wrap backup-table-wrap"><table className="backup-recovery-table">
+            <thead><tr><th>Dispositivo</th><th>Versión</th><th>Motivo</th><th>Estado</th><th>Solicitó / aprobó</th><th>Acciones</th></tr></thead>
+            <tbody>{visiblePlans.map((plan) => <tr key={plan.id}>
+              <td><strong>{plan.device_name}</strong>{plan.is_demo && <span className="status demo run-demo-badge">DEMO</span>}</td>
+              <td>#{plan.config_version_id}</td>
+              <td>{plan.reason}</td>
+              <td><span className={`status ${plan.status === 'approved' || plan.status === 'executed' ? 'success' : plan.status === 'pending_approval' ? 'warning' : ''}`}>{statusLabels[plan.status] || plan.status}</span></td>
+              <td>{plan.requested_by}{plan.approved_by && <span className="table-entity"><span>Aprobó: {plan.approved_by}</span></span>}</td>
+              <td className="action-cell backup-actions">
+                {canApproveRecoveryPlans && plan.status === 'pending_approval' && <button className="table-action-button detail" type="button" disabled={busyPlanId === plan.id} onClick={() => void transitionPlan(plan, 'approve')}><Check size={15} aria-hidden="true" /><span>Aprobar</span></button>}
+                {canExecuteRecoveryPlans && plan.status === 'approved' && <button className="table-action-button edit" type="button" disabled={busyPlanId === plan.id} onClick={() => void transitionPlan(plan, 'execute')}><Check size={15} aria-hidden="true" /><span>Registrar ejecución</span></button>}
+                {plan.status === 'executed' && plan.executed_at && <span>{new Date(plan.executed_at).toLocaleString('es-PE')}</span>}
+              </td>
+            </tr>)}</tbody>
+          </table></div>
+            : <div className="empty-state"><Shield size={28} /><h3>No hay planes de recuperación</h3><p>{search.trim() ? 'Prueba con otra búsqueda.' : 'Las solicitudes y aprobaciones aparecerán aquí.'}</p></div>}
+      </>}
+      {selectedVersion && <ConfigVersionViewer version={selectedVersion} content={content} loading={contentLoading} error={error} onClose={() => { setSelectedVersion(null); setError('') }} />}
+      {showPlanForm && <RecoveryPlanForm versions={versions} saving={savingPlan} error={error} onCancel={() => { setShowPlanForm(false); setError('') }} onSubmit={createPlan} />}
+    </>
+  )
+}
+
+function ConfigVersionViewer({ version, content, loading, error, onClose }: {
+  version: ConfigVersion
+  content: string
+  loading: boolean
+  error: string
+  onClose: () => void
+}) {
+  return (
+    <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
+      <section className="device-modal config-version-modal" role="dialog" aria-modal="true" aria-labelledby="config-version-title">
+        <div className="modal-heading"><div><p className="eyebrow">Versión #{version.id} · {new Date(version.collected_at).toLocaleString('es-PE')}</p><h2 id="config-version-title">{version.device_name}</h2></div><button className="icon-button" type="button" onClick={onClose} aria-label="Cerrar contenido">×</button></div>
+        {version.is_demo && <div className="info-banner backup-notice">Contenido simulado DEMO; no representa la configuración de un equipo real.</div>}
+        {error && <div className="error-banner" role="alert">{error}</div>}
+        {loading ? <div className="loading">Cargando contenido...</div> : content && <pre className="config-content">{content}</pre>}
+      </section>
+    </div>
+  )
+}
+
+function RecoveryPlanForm({ versions, saving, error, onCancel, onSubmit }: {
+  versions: ConfigVersion[]
+  saving: boolean
+  error: string
+  onCancel: () => void
+  onSubmit: (values: { device_id: number; config_version_id: number; reason: string }) => Promise<void>
+}) {
+  const devices = [...new Map(versions.map((version) => [version.device_id, version.device_name])).entries()]
+  const [deviceId, setDeviceId] = useState(String(devices[0]?.[0] ?? ''))
+  const [versionId, setVersionId] = useState('')
+  const [reason, setReason] = useState('')
+  const availableVersions = versions.filter((version) => String(version.device_id) === deviceId)
+  const selectedVersionId = availableVersions.some((version) => String(version.id) === versionId)
+    ? versionId
+    : String(availableVersions[0]?.id ?? '')
+
+  function submit(event: FormEvent) {
+    event.preventDefault()
+    if (!deviceId || !selectedVersionId) return
+    void onSubmit({
+      device_id: Number(deviceId),
+      config_version_id: Number(selectedVersionId),
+      reason,
+    })
+  }
+
+  return (
+    <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) onCancel() }}>
+      <section className="device-modal recovery-plan-modal" role="dialog" aria-modal="true" aria-labelledby="recovery-plan-title">
+        <div className="modal-heading"><div><p className="eyebrow">Recuperación supervisada</p><h2 id="recovery-plan-title">Solicitar plan</h2></div><button className="icon-button" type="button" onClick={onCancel} disabled={saving} aria-label="Cerrar solicitud">×</button></div>
+        {error && <div className="error-banner" role="alert">{error}</div>}
+        {!versions.length
+          ? <div className="empty-state"><FileText size={28} /><p>Se necesita al menos una versión registrada antes de solicitar una recuperación.</p></div>
+          : <form className="device-form" onSubmit={submit}>
+            <label className="wide-field">Dispositivo
+              <select required value={deviceId} onChange={(event) => setDeviceId(event.target.value)}>{devices.map(([id, name]) => <option value={id} key={id}>{name}</option>)}</select>
+            </label>
+            <label className="wide-field">Versión de configuración
+              <select required value={selectedVersionId} onChange={(event) => setVersionId(event.target.value)}>{availableVersions.map((version) => <option value={version.id} key={version.id}>#{version.id} · {new Date(version.collected_at).toLocaleString('es-PE')}{version.is_demo ? ' · DEMO' : ''}</option>)}</select>
+            </label>
+            <label className="wide-field">Motivo de la recuperación
+              <textarea required minLength={5} rows={4} value={reason} onChange={(event) => setReason(event.target.value)} />
+            </label>
+            <p className="wide-field form-notice">La solicitud quedará pendiente de aprobación. Su registro no ejecuta una restauración real.</p>
+            <div className="form-actions"><button type="button" className="secondary-button" onClick={onCancel} disabled={saving}>Cancelar</button><button type="submit" className="primary-button" disabled={saving || !selectedVersionId}>{saving ? 'Enviando...' : 'Solicitar aprobación'}</button></div>
+          </form>}
+      </section>
+    </div>
   )
 }
 

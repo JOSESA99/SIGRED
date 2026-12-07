@@ -132,6 +132,7 @@ AUTH_USER_MODEL = "accounts.User"
 OXIDIZED_ENABLED = os.getenv("OXIDIZED_ENABLED", "false").lower() == "true"
 OXIDIZED_BASE_URL = os.getenv("OXIDIZED_BASE_URL", "http://127.0.0.1:8888")
 OXIDIZED_TIMEOUT_SECONDS = int(os.getenv("OXIDIZED_TIMEOUT_SECONDS", "10"))
+OXIDIZED_GIT_REPO_PATH = os.getenv("OXIDIZED_GIT_REPO_PATH", "").strip()
 SIGRED_ENVIRONMENT = os.getenv(
     "SIGRED_ENVIRONMENT",
     "DEMO" if DEBUG else "PRODUCTION",

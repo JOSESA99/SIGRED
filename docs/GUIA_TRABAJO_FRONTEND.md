@@ -53,9 +53,11 @@ Secuencia jerárquica clara y editable:
 ### C. Módulo de Respaldos y Configuraciones
 1. **Políticas y programaciones:** Listado, creación, edición, asignación de dispositivos y activación/desactivación de políticas de respaldo.
 2. **Ejecuciones e intentos:** Historial con detalle por dispositivo (estado, errores, reintentos); las políticas exclusivamente DEMO se pueden ejecutar en modo simulado sin conectar con Oxidized.
-3. **Historial de versiones:** Lista de configuraciones guardadas por dispositivo, con descarga/visualización de lectura.
-4. **Comparación (Diff):** Vista lado a lado o unificada para comparar cambios entre dos versiones de configuración.
-5. **Planes de recuperación supervisada:** Flujo para preparar, aprobar y registrar recuperaciones (respetando permisos diferenciados).
+3. **Historial de versiones:** Lista las versiones por dispositivo y permite consultar su contenido en modo de solo lectura. Las versiones DEMO deben identificarse y usar contenido ficticio.
+4. **Comparación (Diff):** Permite elegir dos versiones del mismo dispositivo y consultar el diff sin modificar las configuraciones.
+5. **Planes de recuperación supervisada:** Flujo para solicitar, aprobar y registrar recuperaciones, respetando permisos diferenciados. Registrar la ejecución no envía comandos de restauración al equipo.
+
+El contenido y diff de versiones Oxidized se leen desde el repositorio Git configurado en `OXIDIZED_GIT_REPO_PATH`; SIGRED no duplica el historial de configuraciones en SQL Server. La referencia de cada versión debe ser un hash de commit Git y el identificador Oxidized del dispositivo debe corresponder a su ruta relativa en ese repositorio.
 
 > Las programaciones se guardan en SIGRED. Su ejecución automática requiere un planificador que todavía no está implementado.
 
