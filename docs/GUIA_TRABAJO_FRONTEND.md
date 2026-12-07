@@ -21,8 +21,8 @@ Esta guía define la arquitectura visual, la estructura de pantallas y las regla
 Se adopta la estructura y componentes de **TailAdmin React + TypeScript + Tailwind CSS** (versión gratuita/open-source) para lograr una interfaz limpia, moderna y responsiva:
 
 * **Layout principal:**
-  * **Sidebar (Barra lateral única):** Navegación agrupada por módulos (`Dashboard`, `Inventario`, `Respaldos`, `Administración`).
-  * **Header (Cabecera común):** Buscador rápido, indicador de entorno (`DEMO` / `PRODUCCIÓN`), notificaciones de ejecuciones recientes y menú del usuario autenticado.
+  * **Sidebar (Barra lateral única):** Navegación agrupada por módulos (`Dashboard`, `Inventario`, `Respaldos`, `Administración`); `Configuración` queda en el pie, justo encima de `Cerrar sesión`.
+  * **Header (Cabecera común):** Buscador rápido, indicador de entorno (`DEMO` / `PRODUCCIÓN`), notificaciones de ejecuciones recientes y menú del usuario autenticado. La opción `Mi perfil / Cambiar contraseña` abre el formulario personal de contraseña.
 * **Componentes reutilizables de TailAdmin:**
   * **Cards de resumen:** KPIs en el panel principal (total de dispositivos, respaldos exitosos, fallidos, cobertura).
   * **Tablas:** Con buscador, filtros por unidad/estado, paginación y estado vacío (*empty state*).
@@ -51,16 +51,18 @@ Secuencia jerárquica clara y editable:
 5. **Detalle de dispositivo:** Vista central que une los datos del equipo con su historial de respaldos, versiones de configuración y acciones disponibles.
 
 ### C. Módulo de Respaldos y Configuraciones
-1. **Políticas y programaciones:** Listado, creación y activación/desactivación de políticas de respaldo.
-2. **Ejecuciones e intentos:** Historial de ejecuciones (manuales, programadas o simuladas) y detalle por dispositivo (estado, errores, reintentos).
+1. **Políticas y programaciones:** Listado, creación, edición, asignación de dispositivos y activación/desactivación de políticas de respaldo.
+2. **Ejecuciones e intentos:** Historial con detalle por dispositivo (estado, errores, reintentos); las políticas exclusivamente DEMO se pueden ejecutar en modo simulado sin conectar con Oxidized.
 3. **Historial de versiones:** Lista de configuraciones guardadas por dispositivo, con descarga/visualización de lectura.
 4. **Comparación (Diff):** Vista lado a lado o unificada para comparar cambios entre dos versiones de configuración.
 5. **Planes de recuperación supervisada:** Flujo para preparar, aprobar y registrar recuperaciones (respetando permisos diferenciados).
 
+> Las programaciones se guardan en SIGRED. Su ejecución automática requiere un planificador que todavía no está implementado.
+
 ### D. Configuración
 * Mostrar el estado y parámetros no secretos de Oxidized, con una prueba de conexión ejecutada desde el backend.
 * Administrar perfiles de credenciales mediante referencias seguras; nunca mostrar ni almacenar contraseñas en texto plano.
-* Mantener parámetros globales de retención y respaldo, el entorno de ejecución y el cambio de contraseña del usuario autenticado.
+* Mantener parámetros globales de retención y respaldo y mostrar el entorno de ejecución. El cambio de contraseña se ofrece desde el menú `Mi perfil` del usuario autenticado.
 
 ### E. Administración y Auditoría
 * Gestión básica de usuarios, grupos funcionales y permisos recibidos desde Django.

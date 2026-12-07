@@ -7,14 +7,19 @@ from accounts.api_views import (
     user_list_create,
     user_update,
 )
+from backups.api_views import (
+    backup_device_options,
+    backup_run_list,
+    create_policy_run,
+    policy_detail,
+    policy_list,
+)
 
 from .api_views import (
     csrf,
     current_user,
     backup_settings,
-    backup_run_list,
     change_own_password,
-    create_policy_run,
     configuration_overview,
     credential_profile_list_create,
     credential_profile_update,
@@ -24,8 +29,6 @@ from .api_views import (
     inventory_device_list_create,
     inventory_device_options,
     inventory_device_update,
-    policy_detail,
-    policy_list,
     inventory_catalog_save,
     oxidized_configuration,
     test_oxidized_connection,
@@ -63,5 +66,6 @@ urlpatterns = [
     path("backups/policies/", policy_list),
     path("backups/policies/<int:policy_id>/", policy_detail),
     path("backups/policies/<int:policy_id>/runs/", create_policy_run),
+    path("backups/devices/", backup_device_options),
     path("backups/runs/", backup_run_list),
 ]
