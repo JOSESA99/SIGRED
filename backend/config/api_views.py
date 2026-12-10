@@ -1,3 +1,5 @@
+import logging
+import smtplib
 from urllib.parse import urlsplit, urlunsplit
 
 from django.conf import settings
@@ -5,6 +7,7 @@ from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth import update_session_auth_hash
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.core.mail import send_mail
 from django.db.models import Count, Q
 from django.middleware.csrf import get_token
 from django.views.decorators.csrf import ensure_csrf_cookie
@@ -47,6 +50,7 @@ INVENTORY_CATALOGS = {
     "vendors": (Vendor, VendorSerializer, "vendor"),
     "models": (DeviceModel, DeviceModelSerializer, "devicemodel"),
 }
+logger = logging.getLogger(__name__)
 
 
 @api_view(["GET"])
@@ -93,6 +97,12 @@ def _serialize_user(user):
         ),
         "can_view_runs": user.has_perm("backups.view_backuprun"),
         "can_execute_backups": user.has_perm("backups.execute_backuprun"),
+        "can_view_configversions": user.has_perm("backups.view_configversion"),
+        "can_add_configcomparisons": user.has_perm("backups.add_configcomparison"),
+        "can_view_recoveryplans": user.has_perm("backups.view_restoreplan"),
+        "can_add_recoveryplans": user.has_perm("backups.add_restoreplan"),
+        "can_approve_recoveryplans": user.has_perm("backups.approve_restoreplan"),
+        "can_execute_recoveryplans": user.has_perm("backups.execute_restoreplan"),
         "can_view_users": user.has_perm("accounts.view_user"),
         "can_add_users": user.has_perm("accounts.add_user"),
         "can_change_users": user.has_perm("accounts.change_user"),
@@ -301,6 +311,57 @@ def backup_settings(request):
     if retention_changed:
         enforce_config_version_retention(settings_record=record)
     return Response(BackupSettingsSerializer(record).data)
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def test_backup_notification_email(request):
+    if not request.user.has_perm("backups.change_backupsettings"):
+        return Response(
+            {"detail": "No tienes permiso para probar el correo de respaldos."},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+    if not settings.SIGRED_EMAIL_ENABLED:
+        return Response(
+            {"detail": "SMTP no está configurado en el backend de SIGRED."},
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+
+    record, _ = BackupSettings.objects.get_or_create(key="global")
+    recipient = record.failure_notification_email.strip()
+    if not recipient:
+        return Response(
+            {"detail": "Configura primero el correo para alertas de fallos."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    try:
+        sent = send_mail(
+            "SIGRED: Correo de prueba",
+            "Este es un correo de prueba de la configuración de alertas de SIGRED.",
+            settings.DEFAULT_FROM_EMAIL,
+            [recipient],
+            fail_silently=False,
+        )
+    except (OSError, smtplib.SMTPException, ValueError):
+        logger.exception("No se pudo enviar el correo SMTP de prueba de SIGRED.")
+        return Response(
+            {
+                "detail": (
+                    "No se pudo enviar el correo de prueba. "
+                    "Revisa SMTP en el backend."
+                )
+            },
+            status=status.HTTP_502_BAD_GATEWAY,
+        )
+    if sent != 1:
+        return Response(
+            {"detail": "El backend de correo no confirmó el envío del mensaje."},
+            status=status.HTTP_502_BAD_GATEWAY,
+        )
+    return Response(
+        {"sent": True, "detail": f"Correo de prueba enviado a {recipient}."}
+    )
 
 
 @api_view(["GET"])

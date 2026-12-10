@@ -213,6 +213,22 @@ td code { color: #344054; font-family: Consolas, monospace; }
 .backup-policy-table { min-width: 930px; }
 .backup-run-table { min-width: 760px; }
 .backup-attempt-table { min-width: 780px; }
+.backup-version-table { min-width: 850px; }
+.backup-recovery-table { min-width: 980px; }
+.backup-subview-heading { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 14px 22px; }
+.backup-subview-heading p { margin: 0; color: #718096; font-size: 12px; }
+.comparison-controls { display: grid; grid-template-columns: minmax(150px, 0.8fr) minmax(210px, 1fr) minmax(210px, 1fr) auto; align-items: end; gap: 12px; padding: 18px 22px; }
+.comparison-controls label { display: grid; gap: 6px; color: #536176; font-size: 12px; font-weight: 700; }
+.comparison-controls select { min-width: 0; height: 38px; padding: 0 9px; border: 1px solid #d8e0ea; border-radius: 7px; color: #344054; background: #fff; }
+.comparison-submit { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 38px; margin: 0; padding: 0 13px; }
+.comparison-result { margin: 0 22px 22px; overflow: hidden; border: 1px solid #e1e7ef; border-radius: 9px; }
+.comparison-result-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; border-bottom: 1px solid #edf1f5; }
+.comparison-result-heading p { margin: 4px 0 0; color: #718096; font-size: 12px; }
+.config-version-modal { width: min(1000px, 100%); }
+.recovery-plan-modal { width: min(720px, 100%); }
+.config-content { max-height: 65vh; margin: 12px 22px 22px; padding: 14px; overflow: auto; border: 1px solid #e1e7ef; border-radius: 8px; color: #243247; background: #f7f9fc; font: 12px/1.6 Consolas, "Courier New", monospace; white-space: pre; }
+.diff-content { max-height: 55vh; margin: 0; border: 0; border-radius: 0; }
+.backup-version-table td code { display: block; max-width: 260px; overflow-wrap: anywhere; }
 .backup-policy-name { min-width: 210px; }
 .backup-policy-name > strong, .backup-policy-name > span:not(.status) { display: block; }
 .backup-policy-name > span:not(.status) { margin-top: 4px; color: #8491a3; font-size: 11px; }
@@ -331,6 +347,7 @@ td code { color: #344054; font-family: Consolas, monospace; }
 .settings-form { padding: 0 22px 22px; }
 .settings-form .settings-hint { margin: 0; }
 .settings-result { margin: 12px 0 0; font-size: 13px; font-weight: 700; }
+.settings-email-test { display: inline-flex; align-items: center; gap: 7px; }
 .success-text { color: #26734d; }
 .error-text { color: #9b1c1c; }
 .environment.production { border-color: #b9e2cb; color: #26734d; background: #eaf7f0; }
@@ -484,6 +501,13 @@ td code { color: #344054; font-family: Consolas, monospace; }
 :root[data-theme="dark"] .backup-tabs button { color: #a4b1c4; }
 :root[data-theme="dark"] .backup-tabs button.active { color: #b8d2ff; }
 :root[data-theme="dark"] .backup-run-message { color: #c6d1df; }
+:root[data-theme="dark"] .backup-subview-heading p,
+:root[data-theme="dark"] .comparison-result-heading p { color: #a4b1c4; }
+:root[data-theme="dark"] .comparison-controls label { color: #c6d1df; }
+:root[data-theme="dark"] .comparison-controls select { border-color: #394b63; color: #d6dfec; background: #172436; }
+:root[data-theme="dark"] .comparison-result { border-color: #2d3d53; }
+:root[data-theme="dark"] .comparison-result-heading { border-color: #29374b; }
+:root[data-theme="dark"] .config-content { border-color: #2d3d53; color: #d6dfec; background: #111d2d; }
 :root[data-theme="dark"] .backup-error-message { color: #ffb4b4; }
 :root[data-theme="dark"] .backup-schedule-remove { border-color: #71444a; color: #ffc0c0; background: #38252d; }
 :root[data-theme="dark"] .status.warning { color: #f1ce86; background: #443923; }
@@ -507,4 +531,9 @@ td code { color: #344054; font-family: Consolas, monospace; }
   .backup-notice { margin-inline: 12px; }
   .backup-device-list, .backup-schedule-fields { grid-template-columns: 1fr; }
   .backup-schedule-heading { align-items: flex-start; flex-direction: column; }
+  .backup-subview-heading { align-items: flex-start; flex-direction: column; padding-inline: 12px; }
+  .comparison-controls { grid-template-columns: 1fr; padding-inline: 12px; }
+  .comparison-submit { width: 100%; }
+  .comparison-result { margin-inline: 12px; }
+  .config-content { margin-inline: 12px; }
 }

@@ -19,8 +19,19 @@ Crear `backend/.env` fuera de Git con permisos `600` y las claves:
 - `DB_DRIVER=ODBC Driver 18 for SQL Server`
 - `CORS_ALLOWED_ORIGINS`
 - `CSRF_TRUSTED_ORIGINS=http://127.0.0.1:5173,http://localhost:5173`
+- `EMAIL_HOST`
+- `EMAIL_PORT=587`
+- `EMAIL_USE_TLS=true`
+- `EMAIL_HOST_USER`
+- `EMAIL_HOST_PASSWORD`
+- `DEFAULT_FROM_EMAIL`
 
-No almacenar la contraseña en comandos visibles ni publicar el archivo.
+Configurar las variables SMTP solo en el `.env` privado del backend. No almacenar
+la contraseña en comandos visibles ni publicar el archivo. Si `EMAIL_HOST` está
+vacío, SIGRED usa un backend local que no transmite correo y las alertas no se
+envían. En Configuración, el botón de prueba envía un mensaje al destinatario
+guardado en los parámetros generales; un fallo de entrega se informa en pantalla
+y en los logs de Gunicorn.
 
 ## Comandos de instalación
 

@@ -10,9 +10,13 @@ Variables de entorno previstas, sin secretos:
 OXIDIZED_ENABLED=false
 OXIDIZED_BASE_URL=http://127.0.0.1:8888
 OXIDIZED_TIMEOUT_SECONDS=10
+OXIDIZED_GIT_REPO_PATH=
 ```
 
 No se debe cambiar `OXIDIZED_ENABLED` a `true` hasta que el servicio responda y su acceso esté restringido adecuadamente.
+`OXIDIZED_GIT_REPO_PATH` es una ruta local al repositorio Git de solo lectura de Oxidized (por ejemplo, una ruta absoluta en la VM). El backend la usa para recuperar la configuración de un commit histórico. Cada `ConfigVersion.external_ref` de origen `oxidized` debe contener el hash completo del commit y el `ExternalIdentifier.external_id` activo del dispositivo debe coincidir con la ruta relativa del archivo dentro del repositorio. Mantener esta variable solo en el `.env` del servidor; no versionar el archivo ni usar rutas controladas por usuarios.
+
+Las versiones DEMO no requieren repositorio: SIGRED devuelve contenido ficticio identificado claramente como DEMO. Las versiones de importación manual sin contenido local no se pueden visualizar.
 
 ## Operaciones soportadas por el cliente
 
@@ -20,8 +24,10 @@ No se debe cambiar `OXIDIZED_ENABLED` a `true` hasta que el servicio responda y 
 - solicitar que Oxidized recargue su origen de nodos;
 - mover un nodo al inicio de la cola de recolección;
 - obtener la configuración conservada para un nodo.
+- leer una versión histórica y generar diffs desde el repositorio Git configurado por el backend.
 
 El cliente no guarda credenciales de dispositivos ni modifica configuraciones.
+Registrar un plan de recuperación como ejecutado tampoco restaura automáticamente el equipo; SIGRED conserva la aprobación y el registro de la acción supervisada.
 
 ## Instalación pendiente
 

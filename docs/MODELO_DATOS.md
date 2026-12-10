@@ -238,7 +238,7 @@ Reglas:
 - La limpieza solo elimina referencias locales; no borra el historial técnico de Oxidized.
 - La retención se aplica al guardar la política y al registrar versiones nuevas.
 - El valor de reintentos se persiste, pero el ejecutor actual aún no procesa reintentos.
-- El destinatario se persiste, pero los correos no se envían hasta configurar y habilitar un backend de correo Django.
+- Las alertas de fallos se envían al destinatario configurado mediante SMTP definido en `backend/.env`; si falta `EMAIL_HOST`, los envíos quedan desactivados de forma segura.
 
 ### `BackupPolicy`
 

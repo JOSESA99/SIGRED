@@ -1,17 +1,126 @@
 import hashlib
+import logging
+import re
+import smtplib
+import subprocess
 from datetime import timedelta
+from pathlib import Path, PurePosixPath
 
+from django.conf import settings
+from django.core.mail import send_mail
 from django.db import transaction
 from django.utils import timezone
 
 from inventory.models import DeviceCapability, ExternalIdentifier
 
 from .integrations import OxidizedError
-from .models import BackupAttempt, BackupRun, BackupSettings, ConfigVersion
+from .models import (
+    BackupAttempt,
+    BackupRun,
+    BackupSettings,
+    ConfigVersion,
+)
 
 
 class BackupWorkflowError(Exception):
     """Regla de negocio incumplida durante un flujo de respaldo."""
+
+
+logger = logging.getLogger(__name__)
+_GIT_COMMIT_RE = re.compile(r"^[0-9a-fA-F]{40,64}$")
+_MAX_CONFIG_BYTES = 2 * 1024 * 1024
+
+
+def get_config_version_content(version):
+    if version.source == ConfigVersion.Source.DEMO or version.device.is_demo:
+        hostname = version.device.hostname or version.device.name
+        return f"Configuración simulada para {hostname}"
+    if version.source != ConfigVersion.Source.OXIDIZED:
+        raise BackupWorkflowError(
+            "El contenido de esta importación manual no está disponible en SIGRED."
+        )
+
+    repository_path = getattr(settings, "OXIDIZED_GIT_REPO_PATH", "")
+    if not repository_path:
+        raise BackupWorkflowError(
+            "Configura OXIDIZED_GIT_REPO_PATH para consultar el historial de Oxidized."
+        )
+    if not _GIT_COMMIT_RE.fullmatch(version.external_ref):
+        raise BackupWorkflowError(
+            "La versión no contiene una referencia de commit Git válida."
+        )
+
+    try:
+        identifier = ExternalIdentifier.objects.get(
+            device=version.device,
+            system=ExternalIdentifier.ExternalSystem.OXIDIZED,
+            is_active=True,
+        )
+    except ExternalIdentifier.DoesNotExist as error:
+        raise BackupWorkflowError(
+            "El dispositivo no tiene un identificador Oxidized activo."
+        ) from error
+    except ExternalIdentifier.MultipleObjectsReturned as error:
+        raise BackupWorkflowError(
+            "El dispositivo tiene varios identificadores Oxidized activos."
+        ) from error
+
+    node_path = identifier.external_id
+    path = PurePosixPath(node_path)
+    if (
+        not node_path
+        or "\\" in node_path
+        or path.is_absolute()
+        or not path.parts
+        or any(part in {"", ".", ".."} for part in path.parts)
+    ):
+        raise BackupWorkflowError(
+            "El identificador Oxidized no es una ruta válida dentro del repositorio."
+        )
+
+    repository = Path(repository_path).expanduser()
+    try:
+        result = subprocess.run(
+            [
+                "git",
+                "--literal-pathspecs",
+                "-C",
+                str(repository),
+                "show",
+                "--format=",
+                "--no-ext-diff",
+                "--no-renames",
+                f"{version.external_ref}:{path.as_posix()}",
+            ],
+            capture_output=True,
+            timeout=10,
+            check=False,
+        )
+    except (FileNotFoundError, OSError, subprocess.TimeoutExpired) as error:
+        logger.warning("No se pudo leer el historial Git de Oxidized: %s", error)
+        raise BackupWorkflowError(
+            "No fue posible leer el repositorio Git de Oxidized."
+        ) from error
+
+    if result.returncode:
+        logger.info(
+            "No se encontró la versión Git solicitada (commit %s, nodo %s).",
+            version.external_ref,
+            node_path,
+        )
+        raise BackupWorkflowError(
+            "No se encontró el archivo del dispositivo en ese commit de Oxidized."
+        )
+    if len(result.stdout) > _MAX_CONFIG_BYTES:
+        raise BackupWorkflowError(
+            "La configuración supera el límite de lectura permitido (2 MiB)."
+        )
+    try:
+        return result.stdout.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise BackupWorkflowError(
+            "El contenido histórico no es texto UTF-8 legible."
+        ) from error
 
 
 def calculate_run_status(attempt_statuses):
@@ -118,7 +227,80 @@ def queue_backup_run(run, client):
             )
 
     _refresh_run_status(run)
+    if run.attempts.filter(status=BackupAttempt.Status.FAILED).exists():
+        transaction.on_commit(lambda: send_backup_failure_alert(run))
     return run
+
+
+def send_backup_failure_alert(run):
+    failed_attempts = list(
+        run.attempts.filter(status=BackupAttempt.Status.FAILED)
+        .select_related("device")
+    )
+    if not failed_attempts:
+        return False
+
+    recipient = BackupSettings.objects.filter(key="global").values_list(
+        "failure_notification_email",
+        flat=True,
+    ).first()
+    if not recipient:
+        return False
+    if not settings.SIGRED_EMAIL_ENABLED:
+        logger.warning(
+            "No se envió alerta de respaldo %s: SMTP no está configurado.",
+            run.pk,
+        )
+        return False
+
+    finished_at = timezone.localtime(run.finished_at or timezone.now())
+    device_errors = "\n".join(
+        (
+            f"- {attempt.device.name} (intento {attempt.attempt_number}): "
+            f"{attempt.error_code or 'error'}: {attempt.error_message}"
+        )
+        for attempt in failed_attempts
+    )
+    message = (
+        "Se registraron fallos en una ejecución de respaldo de SIGRED.\n\n"
+        f"Política: {run.policy.name}\n"
+        f"Ejecución: {run.pk}\n"
+        f"Fecha: {finished_at.strftime('%Y-%m-%d %H:%M:%S %Z')}\n"
+        f"Estado: {run.get_status_display()}\n\n"
+        f"Dispositivos con error:\n{device_errors}\n"
+    )
+    try:
+        sent = send_mail(
+            f"SIGRED: Fallo en respaldo - {run.policy.name}",
+            message,
+            settings.DEFAULT_FROM_EMAIL,
+            [recipient],
+            fail_silently=False,
+        )
+    except (OSError, smtplib.SMTPException, ValueError):
+        logger.exception(
+            "No se pudo enviar la alerta de correo para la ejecución %s.",
+            run.pk,
+        )
+        _mark_backup_alert_delivery_failed(run)
+        return False
+
+    if sent != 1:
+        logger.error(
+            "El backend de correo no confirmó la alerta para la ejecución %s.",
+            run.pk,
+        )
+        _mark_backup_alert_delivery_failed(run)
+        return False
+    return True
+
+
+def _mark_backup_alert_delivery_failed(run):
+    run.summary = (
+        f"{run.summary} La alerta por correo no pudo enviarse; "
+        "revisa la configuración SMTP y los logs."
+    ).strip()
+    run.save(update_fields=["summary"])
 
 
 @transaction.atomic
