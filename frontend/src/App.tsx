@@ -13,6 +13,7 @@ import {
   History,
   LayoutDashboard,
   LogOut,
+  Mail,
   Moon,
   Network,
   Pencil,
@@ -1858,6 +1859,8 @@ function ConfigurationPanel({ user, search }: { user: User; search: string }) {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [testingOxidized, setTestingOxidized] = useState(false)
+  const [testingEmail, setTestingEmail] = useState(false)
+  const [emailTestResult, setEmailTestResult] = useState<{ sent: boolean; message: string } | null>(null)
   const [connectionResult, setConnectionResult] = useState<{ connected: boolean; message: string } | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -1932,6 +1935,25 @@ function ConfigurationPanel({ user, search }: { user: User; search: string }) {
       })
     } finally {
       setTestingOxidized(false)
+    }
+  }
+
+  async function testBackupEmail() {
+    setTestingEmail(true)
+    setEmailTestResult(null)
+    try {
+      const result = await api<{ sent: boolean; detail: string }>(
+        '/api/configuration/backup-settings/test-email/',
+        { method: 'POST' },
+      )
+      setEmailTestResult({ sent: result.sent, message: result.detail })
+    } catch (err) {
+      setEmailTestResult({
+        sent: false,
+        message: err instanceof Error ? err.message : 'No se pudo enviar el correo de prueba.',
+      })
+    } finally {
+      setTestingEmail(false)
     }
   }
 
@@ -2032,7 +2054,7 @@ function ConfigurationPanel({ user, search }: { user: User; search: string }) {
               : <div className="settings-card-content"><p className="settings-hint">No se pudo cargar el estado de Oxidized.</p></div>}
           </section>}
 
-          {user.can_view_backup_settings && settingsForm && <section className="panel settings-card">
+          {user.can_view_backup_settings && backupSettings && settingsForm && <section className="panel settings-card">
             <div className="panel-heading"><div><p className="eyebrow">Respaldos</p><h2>Parámetros generales</h2></div></div>
             <form className="device-form settings-form" onSubmit={(event) => void saveSettings(event)}>
               <label>Máximo de versiones por dispositivo
@@ -2046,9 +2068,33 @@ function ConfigurationPanel({ user, search }: { user: User; search: string }) {
                 <input type="number" min="0" max="32767" value={settingsForm.max_retries} disabled={!user.can_change_backup_settings} onChange={(event) => setSettingsForm((current) => current && ({ ...current, max_retries: Number(event.target.value) }))} />
               </label>
               <label>Correo para alertas de fallos
-                <input type="email" maxLength={254} value={settingsForm.failure_notification_email} disabled={!user.can_change_backup_settings} onChange={(event) => setSettingsForm((current) => current && ({ ...current, failure_notification_email: event.target.value }))} />
+                <input type="email" maxLength={254} value={settingsForm.failure_notification_email} disabled={!user.can_change_backup_settings} onChange={(event) => {
+                  setSettingsForm((current) => current && ({ ...current, failure_notification_email: event.target.value }))
+                  setEmailTestResult(null)
+                }} />
               </label>
-              <p className="wide-field settings-hint">El límite de reintentos se guarda, pero el ejecutor automático todavía no está implementado. El correo se guarda como destinatario; el envío requiere un backend Django de correo configurado.</p>
+              <p className="wide-field settings-hint">Las alertas se envían cuando una ejecución registra dispositivos fallidos. Configura SMTP en el entorno del backend; el botón prueba el destinatario guardado.</p>
+              {user.can_change_backup_settings && <div className="wide-field">
+                <button
+                  className="secondary-button settings-email-test"
+                  type="button"
+                  onClick={() => void testBackupEmail()}
+                  disabled={
+                    testingEmail
+                    || saving
+                    || !backupSettings.failure_notification_email
+                    || settingsForm.failure_notification_email !== backupSettings.failure_notification_email
+                  }
+                  title={
+                    settingsForm.failure_notification_email !== backupSettings.failure_notification_email
+                      ? 'Guarda el nuevo destinatario antes de probarlo.'
+                      : undefined
+                  }
+                >
+                  <Mail size={16} />{testingEmail ? 'Enviando...' : 'Enviar correo de prueba'}
+                </button>
+                {emailTestResult && <p className={`settings-result ${emailTestResult.sent ? 'success-text' : 'error-text'}`} role="status">{emailTestResult.message}</p>}
+              </div>}
               {user.can_change_backup_settings && <div className="form-actions"><button className="primary-button" type="submit" disabled={saving}>{saving ? 'Guardando...' : 'Guardar parámetros'}</button></div>}
             </form>
           </section>}

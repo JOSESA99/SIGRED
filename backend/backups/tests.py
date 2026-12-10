@@ -1,11 +1,13 @@
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from datetime import timedelta
-
+from django.core import mail
 from django.core.exceptions import ValidationError
 from django.test import SimpleTestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIRequestFactory, force_authenticate
+
+from .integrations import OxidizedError
 
 from inventory.models import Device, InstitutionalUnit
 
@@ -34,6 +36,8 @@ from .services import (
     _validate_device_for_oxidized,
     calculate_run_status,
     get_config_version_content,
+    queue_backup_run,
+    send_backup_failure_alert,
 )
 from .serializers import BackupScheduleInputSerializer
 
@@ -140,6 +144,150 @@ class BackupRunStatusTests(SimpleTestCase):
         )
 
         self.assertEqual(status, BackupRun.Status.FAILED)
+
+
+class BackupFailureEmailTests(SimpleTestCase):
+    @override_settings(
+        SIGRED_EMAIL_ENABLED=True,
+        EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
+        DEFAULT_FROM_EMAIL="sigred@example.test",
+    )
+    @patch("backups.services.BackupSettings.objects.filter")
+    def test_failure_alert_summarizes_policy_date_and_failed_devices(
+        self,
+        filter_settings,
+    ):
+        filter_settings.return_value.values_list.return_value.first.return_value = (
+            "operations@example.test"
+        )
+        attempt = SimpleNamespace(
+            device=SimpleNamespace(name="Switch-01"),
+            attempt_number=2,
+            error_code="oxidized_request_failed",
+            error_message="Connection refused",
+        )
+        run = SimpleNamespace(
+            pk=12,
+            policy=SimpleNamespace(name="Respaldo nocturno"),
+            finished_at=timezone.now(),
+            status=BackupRun.Status.FAILED,
+            get_status_display=lambda: "Fallida",
+            attempts=Mock(),
+        )
+        run.attempts.filter.return_value.select_related.return_value = [attempt]
+
+        sent = send_backup_failure_alert(run)
+
+        self.assertTrue(sent)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, ["operations@example.test"])
+        self.assertIn("Respaldo nocturno", mail.outbox[0].subject)
+        self.assertIn("Switch-01 (intento 2)", mail.outbox[0].body)
+        self.assertIn("Connection refused", mail.outbox[0].body)
+        self.assertIn("Fallida", mail.outbox[0].body)
+
+    @override_settings(SIGRED_EMAIL_ENABLED=True)
+    @patch("backups.services.send_mail", side_effect=OSError("SMTP unavailable"))
+    @patch("backups.services.BackupSettings.objects.filter")
+    def test_smtp_delivery_failure_is_logged_on_the_run_without_raising(
+        self,
+        filter_settings,
+        send_email,
+    ):
+        filter_settings.return_value.values_list.return_value.first.return_value = (
+            "operations@example.test"
+        )
+        attempt = SimpleNamespace(
+            device=SimpleNamespace(name="Switch-01"),
+            attempt_number=1,
+            error_code="connection_failed",
+            error_message="Connection refused",
+        )
+        run = SimpleNamespace(
+            pk=13,
+            policy=SimpleNamespace(name="Respaldo nocturno"),
+            finished_at=timezone.now(),
+            status=BackupRun.Status.FAILED,
+            get_status_display=lambda: "Fallida",
+            summary="La ejecución falló.",
+            save=Mock(),
+            attempts=Mock(),
+        )
+        run.attempts.filter.return_value.select_related.return_value = [attempt]
+
+        with self.assertLogs("backups.services", level="ERROR") as logged:
+            sent = send_backup_failure_alert(run)
+
+        self.assertFalse(sent)
+        self.assertIn("No se pudo enviar la alerta", logged.output[0])
+        self.assertIn("alerta por correo no pudo enviarse", run.summary)
+        run.save.assert_called_once_with(update_fields=["summary"])
+        send_email.assert_called_once()
+
+    @override_settings(
+        SIGRED_EMAIL_ENABLED=True,
+        EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
+    )
+    @patch("backups.services.BackupSettings.objects.filter")
+    def test_failure_alert_is_skipped_when_run_has_no_failed_attempts(
+        self,
+        filter_settings,
+    ):
+        run = SimpleNamespace(attempts=Mock())
+        run.attempts.filter.return_value.select_related.return_value = []
+
+        self.assertFalse(send_backup_failure_alert(run))
+
+        filter_settings.assert_not_called()
+        self.assertEqual(mail.outbox, [])
+
+    @override_settings(
+        SIGRED_EMAIL_ENABLED=True,
+        EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
+    )
+    @patch("backups.services.send_backup_failure_alert")
+    @patch("backups.services.transaction.on_commit", side_effect=lambda callback: callback())
+    def test_failed_oxidized_attempt_schedules_failure_alert(
+        self,
+        on_commit,
+        send_alert,
+    ):
+        attempt = SimpleNamespace(
+            status=BackupAttempt.Status.PENDING,
+            started_at=None,
+            finished_at=None,
+            error_code="",
+            error_message="",
+            oxidized_node_ref="node-01",
+            save=Mock(),
+        )
+        run = SimpleNamespace(
+            pk=5,
+            status=BackupRun.Status.PENDING,
+            started_at=None,
+            finished_at=None,
+            summary="",
+            save=Mock(),
+            attempts=Mock(),
+        )
+        def filter_attempts(*, status):
+            if status == BackupAttempt.Status.PENDING:
+                return [attempt]
+            failures = Mock()
+            failures.exists.return_value = True
+            return failures
+
+        run.attempts.filter.side_effect = filter_attempts
+        run.attempts.values_list.return_value = [BackupAttempt.Status.FAILED]
+        client = Mock()
+        client.queue_node.side_effect = OxidizedError("Connection refused")
+
+        result = queue_backup_run(run, client)
+
+        self.assertEqual(result.status, BackupRun.Status.FAILED)
+        self.assertEqual(attempt.status, BackupAttempt.Status.FAILED)
+        on_commit.assert_called_once()
+        send_alert.assert_called_once_with(run)
 
 
 class OxidizedExecutionValidationTests(SimpleTestCase):

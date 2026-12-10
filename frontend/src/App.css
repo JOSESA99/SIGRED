@@ -347,6 +347,7 @@ td code { color: #344054; font-family: Consolas, monospace; }
 .settings-form { padding: 0 22px 22px; }
 .settings-form .settings-hint { margin: 0; }
 .settings-result { margin: 12px 0 0; font-size: 13px; font-weight: 700; }
+.settings-email-test { display: inline-flex; align-items: center; gap: 7px; }
 .success-text { color: #26734d; }
 .error-text { color: #9b1c1c; }
 .environment.production { border-color: #b9e2cb; color: #26734d; background: #eaf7f0; }

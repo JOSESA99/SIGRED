@@ -38,6 +38,7 @@ from .api_views import (
     inventory_catalog_save,
     oxidized_configuration,
     test_oxidized_connection,
+    test_backup_notification_email,
 )
 
 urlpatterns = [
@@ -46,6 +47,10 @@ urlpatterns = [
     path("configuration/oxidized/", oxidized_configuration),
     path("configuration/oxidized/test/", test_oxidized_connection),
     path("configuration/backup-settings/", backup_settings),
+    path(
+        "configuration/backup-settings/test-email/",
+        test_backup_notification_email,
+    ),
     path("configuration/credentials/", credential_profile_list_create),
     path(
         "configuration/credentials/<int:profile_id>/",

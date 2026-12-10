@@ -20,6 +20,7 @@ from .api_views import (
     inventory_device_options,
     inventory_device_update,
     login_view,
+    test_backup_notification_email as test_backup_notification_email_view,
     test_oxidized_connection as test_oxidized_connection_view,
 )
 
@@ -365,6 +366,87 @@ class ConfigurationApiTests(SimpleTestCase):
         self.assertEqual(response.status_code, 200)
         serializer.save.assert_called_once_with(updated_by=user)
         enforce_retention.assert_called_once_with(settings_record=record)
+
+    def test_test_email_requires_backup_settings_permission(self):
+        user = SimpleNamespace(
+            is_authenticated=True,
+            has_perm=lambda permission: False,
+        )
+        request = self.factory.post("/api/configuration/backup-settings/test-email/")
+        force_authenticate(request, user=user)
+
+        with patch("config.api_views.send_mail") as send_email:
+            response = test_backup_notification_email_view(request)
+
+        self.assertEqual(response.status_code, 403)
+        send_email.assert_not_called()
+
+    @override_settings(
+        SIGRED_EMAIL_ENABLED=True,
+        DEFAULT_FROM_EMAIL="sigred@example.test",
+    )
+    def test_test_email_sends_to_the_saved_notification_address(self):
+        user = SimpleNamespace(
+            is_authenticated=True,
+            has_perm=lambda permission: permission == "backups.change_backupsettings",
+        )
+        request = self.factory.post("/api/configuration/backup-settings/test-email/")
+        force_authenticate(request, user=user)
+        record = SimpleNamespace(failure_notification_email="ops@example.test")
+
+        with (
+            patch(
+                "config.api_views.BackupSettings.objects.get_or_create",
+                return_value=(record, False),
+            ),
+            patch("config.api_views.send_mail", return_value=1) as send_email,
+        ):
+            response = test_backup_notification_email_view(request)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.data["sent"])
+        self.assertEqual(send_email.call_args.args[3], ["ops@example.test"])
+
+    @override_settings(SIGRED_EMAIL_ENABLED=False)
+    def test_test_email_reports_missing_smtp_configuration(self):
+        user = SimpleNamespace(
+            is_authenticated=True,
+            has_perm=lambda permission: permission == "backups.change_backupsettings",
+        )
+        request = self.factory.post("/api/configuration/backup-settings/test-email/")
+        force_authenticate(request, user=user)
+
+        with patch("config.api_views.send_mail") as send_email:
+            response = test_backup_notification_email_view(request)
+
+        self.assertEqual(response.status_code, 503)
+        send_email.assert_not_called()
+
+    @override_settings(
+        SIGRED_EMAIL_ENABLED=True,
+        DEFAULT_FROM_EMAIL="sigred@example.test",
+    )
+    def test_test_email_reports_smtp_delivery_failure(self):
+        user = SimpleNamespace(
+            is_authenticated=True,
+            has_perm=lambda permission: permission == "backups.change_backupsettings",
+        )
+        request = self.factory.post("/api/configuration/backup-settings/test-email/")
+        force_authenticate(request, user=user)
+        record = SimpleNamespace(failure_notification_email="ops@example.test")
+
+        with (
+            patch(
+                "config.api_views.BackupSettings.objects.get_or_create",
+                return_value=(record, False),
+            ),
+            patch("config.api_views.send_mail", side_effect=OSError("SMTP unavailable")),
+        ):
+            with self.assertLogs("config.api_views", level="ERROR"):
+                response = test_backup_notification_email_view(request)
+
+        self.assertEqual(response.status_code, 502)
+        self.assertIn("No se pudo enviar", response.data["detail"])
 
     def test_credential_profile_serializer_does_not_expose_secret_fields(self):
         serializer = CredentialProfileSerializer()

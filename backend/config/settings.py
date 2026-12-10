@@ -124,6 +124,27 @@ for origin in ("http://127.0.0.1:5173", "http://localhost:5173"):
     if origin not in CSRF_TRUSTED_ORIGINS:
         CSRF_TRUSTED_ORIGINS.append(origin)
 
+EMAIL_HOST = os.getenv("EMAIL_HOST", "").strip()
+try:
+    EMAIL_PORT = int(os.getenv("EMAIL_PORT", "587"))
+    if not 1 <= EMAIL_PORT <= 65535:
+        raise ValueError
+except ValueError:
+    EMAIL_PORT = 587
+EMAIL_USE_TLS = os.getenv("EMAIL_USE_TLS", "false").strip().lower() == "true"
+EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", "").strip()
+EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD", "")
+DEFAULT_FROM_EMAIL = os.getenv(
+    "DEFAULT_FROM_EMAIL",
+    EMAIL_HOST_USER or "webmaster@localhost",
+).strip()
+SIGRED_EMAIL_ENABLED = bool(EMAIL_HOST)
+EMAIL_BACKEND = (
+    "django.core.mail.backends.smtp.EmailBackend"
+    if SIGRED_EMAIL_ENABLED
+    else "django.core.mail.backends.locmem.EmailBackend"
+)
+
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 AUTH_USER_MODEL = "accounts.User"

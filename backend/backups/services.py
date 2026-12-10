@@ -1,11 +1,13 @@
 import hashlib
 import logging
 import re
+import smtplib
 import subprocess
 from datetime import timedelta
 from pathlib import Path, PurePosixPath
 
 from django.conf import settings
+from django.core.mail import send_mail
 from django.db import transaction
 from django.utils import timezone
 
@@ -225,7 +227,80 @@ def queue_backup_run(run, client):
             )
 
     _refresh_run_status(run)
+    if run.attempts.filter(status=BackupAttempt.Status.FAILED).exists():
+        transaction.on_commit(lambda: send_backup_failure_alert(run))
     return run
+
+
+def send_backup_failure_alert(run):
+    failed_attempts = list(
+        run.attempts.filter(status=BackupAttempt.Status.FAILED)
+        .select_related("device")
+    )
+    if not failed_attempts:
+        return False
+
+    recipient = BackupSettings.objects.filter(key="global").values_list(
+        "failure_notification_email",
+        flat=True,
+    ).first()
+    if not recipient:
+        return False
+    if not settings.SIGRED_EMAIL_ENABLED:
+        logger.warning(
+            "No se envió alerta de respaldo %s: SMTP no está configurado.",
+            run.pk,
+        )
+        return False
+
+    finished_at = timezone.localtime(run.finished_at or timezone.now())
+    device_errors = "\n".join(
+        (
+            f"- {attempt.device.name} (intento {attempt.attempt_number}): "
+            f"{attempt.error_code or 'error'}: {attempt.error_message}"
+        )
+        for attempt in failed_attempts
+    )
+    message = (
+        "Se registraron fallos en una ejecución de respaldo de SIGRED.\n\n"
+        f"Política: {run.policy.name}\n"
+        f"Ejecución: {run.pk}\n"
+        f"Fecha: {finished_at.strftime('%Y-%m-%d %H:%M:%S %Z')}\n"
+        f"Estado: {run.get_status_display()}\n\n"
+        f"Dispositivos con error:\n{device_errors}\n"
+    )
+    try:
+        sent = send_mail(
+            f"SIGRED: Fallo en respaldo - {run.policy.name}",
+            message,
+            settings.DEFAULT_FROM_EMAIL,
+            [recipient],
+            fail_silently=False,
+        )
+    except (OSError, smtplib.SMTPException, ValueError):
+        logger.exception(
+            "No se pudo enviar la alerta de correo para la ejecución %s.",
+            run.pk,
+        )
+        _mark_backup_alert_delivery_failed(run)
+        return False
+
+    if sent != 1:
+        logger.error(
+            "El backend de correo no confirmó la alerta para la ejecución %s.",
+            run.pk,
+        )
+        _mark_backup_alert_delivery_failed(run)
+        return False
+    return True
+
+
+def _mark_backup_alert_delivery_failed(run):
+    run.summary = (
+        f"{run.summary} La alerta por correo no pudo enviarse; "
+        "revisa la configuración SMTP y los logs."
+    ).strip()
+    run.save(update_fields=["summary"])
 
 
 @transaction.atomic
